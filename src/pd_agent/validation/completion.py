@@ -116,6 +116,20 @@ class CompletionGate:
         requirements = tuple(contract.requirements)
         for criterion in contract.completion_criteria:
             normalized = " ".join(criterion.casefold().replace("_", " ").split())
+            if normalized == "source change":
+                source_requirement = next(
+                    (
+                        item for item in requirements
+                        if item.required and "source" in item.description.casefold()
+                    ),
+                    None,
+                )
+                if source_requirement is None or (
+                    source_requirement.requirement_id not in satisfied
+                    or source_requirement.requirement_id not in evidence
+                ):
+                    missing.append(criterion)
+                continue
             matched_requirement = next(
                 (
                     item for item in requirements

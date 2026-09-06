@@ -484,7 +484,20 @@ class ProductFabricTaskContractResolver:
                 None,
             )
             spec = dict(validation.spec)
-            if instance_id is not None and by_instance[instance_id].definition_id == "fabric.recipe":
+            if instance_id is not None and by_instance[instance_id].definition_id == "fabric.item":
+                item = by_instance[instance_id]
+                asset = next(
+                    (
+                        candidate for candidate in by_instance.values()
+                        if candidate.definition_id == "fabric.item_assets"
+                        and str(candidate.parameters.get("namespace")) == str(item.parameters.get("namespace"))
+                        and str(candidate.parameters.get("item_id")) == str(item.parameters.get("item_id"))
+                    ),
+                    None,
+                )
+                if asset is not None and "texture_reference" in asset.parameters:
+                    spec["texture_reference"] = asset.parameters["texture_reference"]
+            elif instance_id is not None and by_instance[instance_id].definition_id == "fabric.recipe":
                 recipe = by_instance[instance_id]
                 if vertical_b:
                     spec["profile"] = "vertical_b_resources_v1"
@@ -494,6 +507,19 @@ class ProductFabricTaskContractResolver:
                     if item.definition_id == "fabric.item"
                 }
                 output = item_parameters.get((recipe.parameters.get("namespace"), recipe.parameters.get("result_item_id")))
+                output_item = by_instance.get(output) if output is not None else None
+                output_asset = next(
+                    (
+                        candidate for candidate in by_instance.values()
+                        if candidate.definition_id == "fabric.item_assets"
+                        and output_item is not None
+                        and str(candidate.parameters.get("namespace")) == str(output_item.parameters.get("namespace"))
+                        and str(candidate.parameters.get("item_id")) == str(output_item.parameters.get("item_id"))
+                    ),
+                    None,
+                )
+                if output_asset is not None and "texture_reference" in output_asset.parameters:
+                    spec["texture_reference"] = output_asset.parameters["texture_reference"]
                 ingredient_keys = {
                     item.get("declaration_key")
                     for item in recipe.parameters.get("ingredients", ())

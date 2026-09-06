@@ -69,6 +69,24 @@ def test_pending_required_requirement_is_incomplete() -> None:
     assert result.next_disposition == "CONTINUE"
 
 
+def test_source_change_criterion_matches_source_semantic_requirement() -> None:
+    contract = _contract(criteria=("source change",))
+    state = _state(contract)
+    result = CompletionGate().evaluate(contract, state.progress_ledger, state)
+
+    assert result.complete is True
+    assert result.missing_completion_criteria == ()
+
+
+def test_source_change_criterion_stays_pending_without_source_evidence() -> None:
+    contract = _contract(criteria=("source change",))
+    state = _state(contract, satisfied=())
+    result = CompletionGate().evaluate(contract, state.progress_ledger, state)
+
+    assert result.complete is False
+    assert result.missing_completion_criteria == ("source change",)
+
+
 def test_optional_pending_requirement_does_not_block() -> None:
     contract = _contract(optional=True)
     state = _state(contract, satisfied=())
