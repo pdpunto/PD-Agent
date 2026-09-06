@@ -47,7 +47,7 @@ def _vertical_a_candidates() -> tuple[CapabilityCandidate, ...]:
         CapabilityCandidate(definition_id="fabric.recipe", parameters={
             "namespace": "demo", "recipe_id": "core", "recipe_type": "crafting_shaped",
             "ingredients": [{"item": "minecraft:iron_ingot"}], "result_item_id": "core",
-            "result_count": 1, "resource_path": "data/demo/recipes/core.json", "output_instance_id": item.identity,
+            "result_count": 1, "resource_path": "data/demo/recipe/core.json", "output_instance_id": item.identity,
         }),
     )
 

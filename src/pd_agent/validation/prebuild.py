@@ -121,8 +121,8 @@ def _vertical_a_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
         "blockstate": f"assets/{namespace}/blockstates/{block_id}.json",
         "block_model": f"assets/{namespace}/models/block/{block_id}.json",
         "item_model": f"assets/{namespace}/models/item/{item_id}.json",
-        "recipe": f"data/{namespace}/recipes/{recipe_id}.json",
-    } if asset_spec else {"recipe": f"data/{namespace}/recipes/{recipe_id}.json"})
+        "recipe": f"data/{namespace}/recipe/{recipe_id}.json",
+    } if asset_spec else {"recipe": f"data/{namespace}/recipe/{recipe_id}.json"})
     for key, value in expected.items():
         paths.setdefault(key, value)
     violations: list[ValidationViolation] = []
@@ -346,8 +346,8 @@ def _vertical_b_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
             assert info is not None
             relative, candidate = info
             recipe_id = spec.get("recipe_id")
-            if isinstance(recipe_id, str) and not relative.replace("\\", "/").endswith(f"data/{namespace}/recipes/{recipe_id}.json"):
-                violations.append(_profile_violation("VERTICAL_B_RECIPE_PATH_MISMATCH", relative, "recipe path does not match the namespace and recipe identity", observed=relative, expected=f"data/{namespace}/recipes/{recipe_id}.json"))
+            if isinstance(recipe_id, str) and not relative.replace("\\", "/").endswith(f"data/{namespace}/recipe/{recipe_id}.json"):
+                violations.append(_profile_violation("VERTICAL_B_RECIPE_PATH_MISMATCH", relative, "recipe path does not match the namespace and recipe identity", observed=relative, expected=f"data/{namespace}/recipe/{recipe_id}.json"))
             if not candidate.is_file():
                 violations.append(_profile_violation("VERTICAL_B_RECIPE_MISSING", relative, "recipe resource is missing"))
             else:
@@ -366,10 +366,7 @@ def _vertical_b_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
                 if isinstance(expected_count, int) and count != expected_count:
                     violations.append(_profile_violation("VERTICAL_B_RECIPE_COUNT_MISMATCH", relative, "recipe output count does not match the contract", observed=count, expected=expected_count))
                 actual_ingredients = list(recipe.get("ingredients", ())) if recipe_type == "minecraft:crafting_shapeless" else list((recipe.get("key") or {}).values())
-                actual_ids = []
-                for ingredient in actual_ingredients:
-                    if isinstance(ingredient, Mapping):
-                        actual_ids.append(ingredient.get("item", ingredient.get("id")))
+                actual_ids = [ingredient for ingredient in actual_ingredients if isinstance(ingredient, str)]
                 expected_ids = [item.get("item_id") for item in expected_ingredients if isinstance(item, Mapping)]
                 if expected_ids and sorted(actual_ids) != sorted(expected_ids):
                     violations.append(_profile_violation("VERTICAL_B_RECIPE_INGREDIENT_MISMATCH", relative, "recipe ingredients do not match resolved vanilla/own-task identities", observed=actual_ids, expected=expected_ids))

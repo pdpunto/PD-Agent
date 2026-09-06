@@ -19,7 +19,7 @@ def _spec(**overrides: object) -> dict[str, object]:
         "item_id": "core_item",
         "recipe_id": "core",
         "recipe_type": "minecraft:crafting_shaped",
-        "ingredients": {"I": {"item": "minecraft:iron_ingot"}},
+        "ingredients": {"I": "minecraft:iron_ingot"},
         "result_count": 1,
         "lang_key": "block.demo.core",
         "lang_value": "Core",
@@ -30,7 +30,7 @@ def _spec(**overrides: object) -> dict[str, object]:
             "block_model": "src/main/resources/assets/demo/models/block/core.json",
             "item_model": "src/main/resources/assets/demo/models/item/core_item.json",
             "lang": "src/main/resources/assets/demo/lang/en_us.json",
-            "recipe": "src/main/resources/data/demo/recipes/core.json",
+            "recipe": "src/main/resources/data/demo/recipe/core.json",
         },
     }
     spec.update(overrides)
@@ -52,7 +52,7 @@ def _write_resources(root: Path, *, valid: bool = True) -> None:
         "recipe": {
             "type": "minecraft:crafting_shaped",
             "pattern": ["I"],
-            "key": {"I": {"item": "minecraft:iron_ingot"}},
+            "key": {"I": "minecraft:iron_ingot"},
             "result": {"id": "demo:core_item", "count": 1},
         },
     }

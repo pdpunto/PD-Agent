@@ -56,10 +56,7 @@ def _materialize_workspace(root: Path, contract) -> None:  # noqa: ANN001
         if "recipe" in paths:
             recipe = root / paths["recipe"]
             recipe.parent.mkdir(parents=True, exist_ok=True)
-            ingredients = [
-                {"item": item["item_id"]}
-                for item in spec.get("expected_ingredients", ())
-            ]
+            ingredients = [item["item_id"] for item in spec.get("expected_ingredients", ())]
             recipe.write_text(
                 json.dumps({
                     "type": "minecraft:crafting_shapeless",

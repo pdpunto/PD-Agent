@@ -71,7 +71,7 @@ class _DeterministicProvider:
                     call_id="create-recipe",
                     tool_name="create_file",
                     arguments={
-                        "path": "src/main/resources/data/pdagentl11/recipes/server_core.json",
+                        "path": "src/main/resources/data/pdagentl11/recipe/server_core.json",
                         "content": json.dumps({
                             "type": "minecraft:crafting_shapeless",
                             "ingredients": [{"item": "minecraft:iron_ingot"}],

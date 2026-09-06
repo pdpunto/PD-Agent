@@ -134,7 +134,7 @@ class ProductFabricTaskContractResolver:
             "block_model": f"src/main/resources/assets/{target_mod_id}/models/block/{block_id}.json",
             "item_model": f"src/main/resources/assets/{target_mod_id}/models/item/{item_id}.json",
             "lang": f"src/main/resources/assets/{target_mod_id}/lang/en_us.json",
-            "recipe": f"src/main/resources/data/{target_mod_id}/recipes/{recipe_id}.json",
+            "recipe": f"src/main/resources/data/{target_mod_id}/recipe/{recipe_id}.json",
         }
         profile_constraints = fabric_environment_constraints_from_profile(profile)
         environment_constraints = replace(
@@ -340,7 +340,7 @@ class ProductFabricTaskContractResolver:
                     ).to_dict())
             if not ingredients:
                 raise ProductFabricTaskContractError("recipe ingredients are required", code="INVALID_INGREDIENT")
-            recipe_path = f"src/main/resources/data/{target_mod_id}/recipes/{recipe_id}.json"
+            recipe_path = f"src/main/resources/data/{target_mod_id}/recipe/{recipe_id}.json"
             candidates.append(CapabilityCandidate(
                 definition_id="fabric.recipe",
                 declaration_key=recipe_key,

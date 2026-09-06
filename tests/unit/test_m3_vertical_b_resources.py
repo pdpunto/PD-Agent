@@ -64,7 +64,7 @@ def _write_recipe(root: Path, spec: dict[str, object], ingredients: list[str] | 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
         "type": "minecraft:crafting_shapeless",
-        "ingredients": [{"item": item} for item in (ingredients or ["minecraft:iron_ingot"])],
+        "ingredients": list(ingredients or ["minecraft:iron_ingot"]),
         "result": {"id": output or "demo:ruby", "count": 1},
     }), encoding="utf-8")
 
@@ -73,7 +73,7 @@ def test_vertical_b_profile_validates_item_model_lang_and_vanilla_recipe(tmp_pat
     spec = _spec(resource_paths={
         "item_model": "src/main/resources/assets/demo/models/item/ruby.json",
         "lang": "src/main/resources/assets/demo/lang/en_us.json",
-        "recipe": "src/main/resources/data/demo/recipes/ruby.json",
+        "recipe": "src/main/resources/data/demo/recipe/ruby.json",
     }, expected_output_id="demo:ruby", expected_ingredients=({"item_id": "minecraft:iron_ingot", "quantity": 1},))
     _write_item(tmp_path, spec)
     _write_recipe(tmp_path, spec)
@@ -86,12 +86,47 @@ def test_vertical_b_validates_two_items_and_cross_item_recipe(tmp_path: Path) ->
     second = _spec(item_id="core", display_name="Core", source_path="src/main/java/demo/CoreItem.java", resource_paths={
         "item_model": "src/main/resources/assets/demo/models/item/core.json",
         "lang": "src/main/resources/assets/demo/lang/en_us.json",
-        "recipe": "src/main/resources/data/demo/recipes/core.json",
+                "recipe": "src/main/resources/data/demo/recipe/core.json",
     }, expected_output_id="demo:core", expected_ingredients=({"item_id": "demo:shard", "quantity": 1},))
     _write_item(tmp_path, first)
     _write_item(tmp_path, second)
     _write_recipe(tmp_path, second, ["demo:shard"], output="demo:core")
     assert PreBuildWorkspaceValidator().validate(tmp_path, _contract(first, second)).status is ValidationStatus.PASS
+
+
+def test_vertical_b_uses_fabric_1_21_11_recipe_path_and_string_ingredients(tmp_path: Path) -> None:
+    spec = _spec(
+        resource_paths={
+            "item_model": "src/main/resources/assets/demo/models/item/ruby.json",
+            "lang": "src/main/resources/assets/demo/lang/en_us.json",
+            "recipe": "src/main/resources/data/demo/recipe/ruby.json",
+        },
+        recipe_id="ruby",
+        expected_output_id="demo:ruby",
+        expected_ingredients=({"item_id": "minecraft:iron_ingot", "quantity": 1},),
+    )
+    _write_item(tmp_path, spec)
+    _write_recipe(tmp_path, spec)
+    result = PreBuildWorkspaceValidator().validate(tmp_path, _contract(spec))
+    assert result.status is ValidationStatus.PASS
+
+
+def test_vertical_b_rejects_legacy_plural_recipe_path(tmp_path: Path) -> None:
+    spec = _spec(
+        resource_paths={
+            "item_model": "src/main/resources/assets/demo/models/item/ruby.json",
+            "lang": "src/main/resources/assets/demo/lang/en_us.json",
+            "recipe": "src/main/resources/data/demo/recipes/ruby.json",
+        },
+        recipe_id="ruby",
+        expected_output_id="demo:ruby",
+        expected_ingredients=({"item_id": "minecraft:iron_ingot", "quantity": 1},),
+    )
+    _write_item(tmp_path, spec)
+    _write_recipe(tmp_path, spec)
+    result = PreBuildWorkspaceValidator().validate(tmp_path, _contract(spec))
+    assert result.status is ValidationStatus.REPAIRABLE_FAIL
+    assert any(item.code == "VERTICAL_B_RECIPE_PATH_MISMATCH" for item in result.violations)
 
 
 @pytest.mark.parametrize(
@@ -109,7 +144,7 @@ def test_vertical_b_reports_actionable_failures(tmp_path: Path, change: str, cod
     spec = _spec(resource_paths={
         "item_model": "src/main/resources/assets/demo/models/item/ruby.json",
         "lang": "src/main/resources/assets/demo/lang/en_us.json",
-        "recipe": "src/main/resources/data/demo/recipes/ruby.json",
+        "recipe": "src/main/resources/data/demo/recipe/ruby.json",
     }, expected_output_id="demo:ruby", expected_ingredients=({"item_id": "demo:shard", "quantity": 1},))
     _write_item(tmp_path, spec, registration_id="other" if change == "wrong_id" else None)
     if change == "missing_source":
@@ -167,7 +202,7 @@ def test_vertical_b_artifact_entries_are_derived_and_shared_lang_is_deduplicated
             "resource_paths": {
                 "item_model": "src/main/resources/assets/demo/models/two.json",
                 "lang": "src/main/resources/assets/demo/lang/en_us.json",
-                "recipe": "src/main/resources/data/demo/recipes/core.json",
+                "recipe": "src/main/resources/data/demo/recipe/core.json",
             },
             "texture_strategy": "DERIVE",
             "texture_path": {},
@@ -179,7 +214,7 @@ def test_vertical_b_artifact_entries_are_derived_and_shared_lang_is_deduplicated
         "assets/demo/models/one.json",
         "assets/demo/lang/en_us.json",
         "assets/demo/models/two.json",
-        "data/demo/recipes/core.json",
+        "data/demo/recipe/core.json",
     )
 
 
@@ -193,13 +228,13 @@ def test_vertical_b_artifact_validator_checks_required_entries_and_allows_extra_
         extra_files={
             "assets/demo/models/item/one.json": "{}",
             "assets/demo/lang/en_us.json": "{}",
-            "data/demo/recipes/core.json": "{}",
+            "data/demo/recipe/core.json": "{}",
             "assets/demo/extra.txt": "allowed",
         },
         mtime=started,
     )
     build = BuildResult(attempt=1, command_display="build", cwd=root, started_at=started, duration_seconds=0, exit_code=0, stdout_log="", stderr_log="")
-    required = ("assets/demo/models/item/one.json", "assets/demo/lang/en_us.json", "data/demo/recipes/core.json")
+    required = ("assets/demo/models/item/one.json", "assets/demo/lang/en_us.json", "data/demo/recipe/core.json")
     result = ArtifactValidator().validate(snapshot, build, required_entries=required)
     assert result.classification == ArtifactClassification.VALID.value
     assert result.path == jar
