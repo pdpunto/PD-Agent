@@ -30,6 +30,7 @@ from pd_agent.fabric.capabilities import (
     DeclarativeCapabilityReference,
     VanillaRecipeIngredient,
 )
+from pd_agent.fabric.equipment import EQUIPMENT_CAPABILITIES, equipment_api_profile_for_platform
 from pd_agent.fabric.planning import CapabilityPlanner, FabricContractContext, expand_plan_to_contract
 from pd_agent.fabric.registry import foundation_capability_registry
 from pd_agent.project import ProjectInspectionStatus, ProjectSnapshot
@@ -272,6 +273,11 @@ class ProductFabricTaskContractResolver:
                 declaration_key=key,
                 parameters=item_parameters,
             ))
+            equipment = raw.get("equipment")
+            if equipment is not None:
+                candidates.append(self._equipment_candidate(
+                    equipment, key, item_keys, profile, target_mod_id, item_id, item_path
+                ))
             assets = raw.get("assets", raw.get("item_assets"))
             if assets is not None:
                 if not isinstance(assets, Mapping):
@@ -384,6 +390,10 @@ class ProductFabricTaskContractResolver:
                 required_capabilities=(
                     "Fabric project", "standalone items and recipes",
                     "fabric.item", "fabric.item_assets", "fabric.recipe",
+                    *sorted({
+                        candidate.definition_id for candidate in candidates
+                        if candidate.definition_id in EQUIPMENT_CAPABILITIES.values()
+                    }),
                 ),
                 completion_criteria=("source change", "build", "artifact"),
                 knowledge_signals=(),
@@ -398,6 +408,49 @@ class ProductFabricTaskContractResolver:
             )
         contract = self._add_resolved_reference_provenance(expansion.contract, plan, expansion, vertical_b=True)
         return self._add_vertical_b_runtime_requirement(contract, plan, expansion, target_mod_id, profile)
+
+    @staticmethod
+    def _equipment_candidate(
+        equipment: Any,
+        item_key: str,
+        declaration_keys: set[str],
+        profile: Any,
+        target_mod_id: str,
+        item_id: str,
+        item_path: str,
+    ) -> CapabilityCandidate:
+        """Compose one Vertical C semantic instance over its fabric.item."""
+        if not isinstance(equipment, Mapping):
+            raise ProductFabricTaskContractError("item equipment must be an object", code="INVALID_EQUIPMENT")
+        capability_id = EQUIPMENT_CAPABILITIES.get(equipment.get("family"))
+        if capability_id is None:
+            raise ProductFabricTaskContractError(
+                "equipment family must be tool, weapon or armor", code="INVALID_EQUIPMENT"
+            )
+        family = str(equipment["family"])
+        equipment_key = equipment.get("declaration_key", f"{item_key}-{family}")
+        if not isinstance(equipment_key, str) or equipment_key in declaration_keys:
+            raise ProductFabricTaskContractError("duplicate equipment declaration", code="DUPLICATE_DECLARATION_KEY")
+        declaration_keys.add(equipment_key)
+        try:
+            api_profile = equipment_api_profile_for_platform(profile.platform_id).api_profile
+        except CapabilityModelError as exc:
+            raise ProductFabricTaskContractError(str(exc), code="UNSUPPORTED_PLATFORM") from exc
+        semantic = {key: value for key, value in equipment.items() if key not in {"family", "declaration_key"}}
+        return CapabilityCandidate(
+            definition_id=capability_id,
+            declaration_key=equipment_key,
+            parameters={
+                **semantic,
+                "namespace": target_mod_id,
+                "item_id": item_id,
+                "api_profile": api_profile,
+                "source_path": item_path,
+            },
+            references=(DeclarativeCapabilityReference(
+                capability_id="fabric.item", declaration_key=item_key, role="item"
+            ),),
+        )
 
     @staticmethod
     def _add_vertical_b_runtime_requirement(
@@ -443,6 +496,26 @@ class ProductFabricTaskContractResolver:
                 "selector": {"kind": "recipe", "recipe_id": f"{target_mod_id}:{recipe_id}"},
                 "expected": {"loaded": True},
                 "requirement_ids": list(recipe_requirements),
+            })
+        equipment_instances = sorted(
+            (item for item in plan.instances if item.definition_id in EQUIPMENT_CAPABILITIES.values()),
+            key=lambda item: (str(item.parameters.get("item_id", "")), item.identity),
+        )
+        for equipment in equipment_instances:
+            parameters = equipment.parameters
+            item_id = str(parameters["item_id"])
+            family = equipment.definition_id.removeprefix("fabric.")
+            semantic_keys = ("slot", "material") if family == "armor" else ("subtype", "material", "attack_damage", "attack_speed")
+            equipment_requirements = tuple(requirement_ids_by_instance.get(equipment.identity, ()))
+            requirement_ids.extend(equipment_requirements)
+            observations.append({
+                "observation_id": f"vertical-c-{family}-semantics-{item_id}",
+                "observation_type": MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS.value,
+                "profile": "equipment_semantics",
+                "selector": {"kind": "item", "item_id": f"{target_mod_id}:{item_id}"},
+                "parameters": {"family": family, **{key: parameters[key] for key in semantic_keys}},
+                "expected": {"semantics_match": True},
+                "requirement_ids": list(equipment_requirements),
             })
         if not observations:
             return contract
