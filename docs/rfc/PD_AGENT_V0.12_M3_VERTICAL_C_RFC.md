@@ -48,7 +48,7 @@ or a typed `item` reference), and never registers anything itself.
 
 Shared parameters: `namespace`, `item_id`, `source_path`, `api_profile`.
 Validation is a pure function `validate_equipment_parameters` in
-`fabric/capabilities.py`, called by the planner like
+`fabric/equipment.py`, called by the planner like
 `validate_recipe_parameters`. Out-of-vocabulary values fail planning with
 `INVALID_PARAMETERS`.
 

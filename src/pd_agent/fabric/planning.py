@@ -24,6 +24,7 @@ from pd_agent.core.contracts import (
     FabricTaskContract,
     FabricValidationRequirement,
 )
+from .equipment import equipment_family_for_definition, validate_equipment_parameters
 from .registry import CapabilityRegistry, UnsupportedCapabilityError
 
 
@@ -170,6 +171,9 @@ def _validate_parameters(candidate: CapabilityCandidate, definition: Any) -> dic
             raise CapabilityModelError(f"capability parameter is below minimum: {key}")
     if definition.definition_id == "fabric.recipe":
         validate_recipe_parameters(parameters)
+    equipment_family = equipment_family_for_definition(definition.definition_id)
+    if equipment_family is not None:
+        validate_equipment_parameters(equipment_family, parameters)
     return parameters
 
 

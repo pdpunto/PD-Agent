@@ -267,7 +267,52 @@ RECIPE_DEFINITION = _definition(
     ),
 )
 
-FOUNDATION_DEFINITIONS = (BLOCK_DEFINITION, BLOCK_ITEM_DEFINITION, BLOCK_ASSETS_DEFINITION, RECIPE_DEFINITION, ITEM_DEFINITION, ITEM_ASSETS_DEFINITION)
+def _equipment_definition(family: str, semantic_parameters: dict[str, Any]) -> CapabilityDefinition:
+    """Vertical C semantics composed over one authoritative fabric.item."""
+    shared_schema = {
+        "item_instance_id": {"type": "string", "required": False},
+        "namespace": {"type": "string", "format": "identifier"},
+        "item_id": {"type": "string", "format": "identifier"},
+        "api_profile": {"type": "string", "enum": ("yarn_1_21_11", "mojang_26_2")},
+        "source_path": {"type": "string"},
+    }
+    spec = {
+        "profile": "vertical_c_equipment_v1",
+        "family": family,
+        **{key: {"$parameter": key} for key in ("namespace", "item_id", "api_profile", "source_path", *semantic_parameters)},
+    }
+    return _definition(
+        f"fabric.{family}",
+        parameter_schema={**shared_schema, **semantic_parameters},
+        prerequisites=({"capability": "fabric.item", "reference": "item_instance_id", "required_parameter": "item_instance_id"},),
+        requirements=({"key": f"{family}-semantics", "description": f"the item declares bounded {family} semantics"},),
+        validations=({"key": "build", "kind": "build", "requirement_keys": (f"{family}-semantics",), "spec": spec},),
+    )
+
+
+_ATTACK_PARAMETERS = {
+    "attack_damage": {"type": "number"},
+    "attack_speed": {"type": "number"},
+}
+TOOL_DEFINITION = _equipment_definition("tool", {
+    "subtype": {"type": "string", "enum": ("pickaxe", "axe", "shovel", "hoe")},
+    "material": {"type": "string"},
+    **_ATTACK_PARAMETERS,
+})
+WEAPON_DEFINITION = _equipment_definition("weapon", {
+    "subtype": {"type": "string", "enum": ("sword",)},
+    "material": {"type": "string"},
+    **_ATTACK_PARAMETERS,
+})
+ARMOR_DEFINITION = _equipment_definition("armor", {
+    "slot": {"type": "string", "enum": ("helmet", "chestplate", "leggings", "boots")},
+    "material": {"type": "string"},
+})
+
+FOUNDATION_DEFINITIONS = (
+    BLOCK_DEFINITION, BLOCK_ITEM_DEFINITION, BLOCK_ASSETS_DEFINITION, RECIPE_DEFINITION,
+    ITEM_DEFINITION, ITEM_ASSETS_DEFINITION, TOOL_DEFINITION, WEAPON_DEFINITION, ARMOR_DEFINITION,
+)
 
 
 def foundation_capability_registry() -> CapabilityRegistry:
@@ -276,6 +321,9 @@ def foundation_capability_registry() -> CapabilityRegistry:
 
 
 __all__ = [
+    "ARMOR_DEFINITION",
+    "TOOL_DEFINITION",
+    "WEAPON_DEFINITION",
     "BLOCK_ASSETS_DEFINITION",
     "BLOCK_DEFINITION",
     "BLOCK_ITEM_DEFINITION",
