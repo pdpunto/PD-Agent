@@ -455,6 +455,13 @@ def create_provider(config: AppConfig, *, budget_guard: LunaBudgetGuard | None =
         raise ConfigurationError("economic budget is only supported for openai")
     if config.provider == "gemini":
         return create_gemini_provider(config)
+    if config.provider == "codex":
+        from pd_agent.providers.codex_cli_provider import CodexCliProvider
+
+        return CodexCliProvider(
+            model=config.model,
+            timeout_seconds=float(config.execution_limits.process_timeout_seconds),
+        )
     raise ConfigurationError(f"unsupported provider: {config.provider}")
 
 
