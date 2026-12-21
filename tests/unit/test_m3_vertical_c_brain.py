@@ -81,3 +81,18 @@ def test_brain_on_injects_vertical_c_context() -> None:
     ).prepare(contract=contract, environment=MODERN, brain_enabled=True)
     assert len(result.needs) == 8
     assert result.injected_context_item_ids
+
+
+def test_item_registration_serves_verified_pattern_per_platform() -> None:
+    source = FabricVerticalAKnowledgeSource()
+    served = {}
+    for environment in (LEGACY, MODERN):
+        need = next(item for item in _needs(environment) if item.query == "item_registration")
+        served[environment.minecraft_version] = source.resolve(need, offline=True).items[0].content["api"]
+    assert "registryKey(KEY)" in served["1.21.11"]["register"]
+    assert "net.minecraft.registry.RegistryKeys" in served["1.21.11"]["imports"]
+    assert "BuiltInRegistries.ITEM" in served["26.2"]["register"]
+    assert "setId(KEY)" in served["26.2"]["register"]
+    assert "Identifier.fromNamespaceAndPath" in served["26.2"]["registry_key"]
+    assert not any("ResourceLocation" in name for name in served["26.2"]["imports"])
+    assert any("Item id not set" in rule for rule in served["26.2"]["rules"])

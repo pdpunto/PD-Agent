@@ -72,6 +72,45 @@ _VERTICAL_B_KEYS = frozenset(item[0] for item in _DOMAINS[8:])
 _ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS)
 
 
+# Registration verified by real builds and runtime harness runs on each platform.
+_ITEM_REGISTRATION_API: dict[str, dict[str, Any]] = {
+    "yarn": {
+        "imports": [
+            "net.minecraft.item.Item",
+            "net.minecraft.registry.Registries",
+            "net.minecraft.registry.Registry",
+            "net.minecraft.registry.RegistryKey",
+            "net.minecraft.registry.RegistryKeys",
+            "net.minecraft.util.Identifier",
+        ],
+        "registry_key": 'RegistryKey<Item> KEY = RegistryKey.of(RegistryKeys.ITEM, Identifier.of("<namespace>", "<item_id>"));',
+        "register": "Item ITEM = Registry.register(Registries.ITEM, KEY, new Item(new Item.Settings().registryKey(KEY)));",
+    },
+    "mojang": {
+        "imports": [
+            "net.minecraft.core.Registry",
+            "net.minecraft.core.registries.BuiltInRegistries",
+            "net.minecraft.core.registries.Registries",
+            "net.minecraft.resources.Identifier",
+            "net.minecraft.resources.ResourceKey",
+            "net.minecraft.world.item.Item",
+        ],
+        "registry_key": 'ResourceKey<Item> KEY = ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("<namespace>", "<item_id>"));',
+        "register": "Item ITEM = Registry.register(BuiltInRegistries.ITEM, KEY, new Item(new Item.Properties().setId(KEY)));",
+    },
+}
+_ITEM_REGISTRATION_RULES = (
+    "Set the registry key on the settings before the Item is constructed; otherwise startup fails with 'Item id not set'.",
+    "Equipment helpers chain on the same settings object before the key is set.",
+    "Reference every item class from ModInitializer.onInitialize so its static registration runs.",
+)
+
+
+def _item_registration_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
+    family = "yarn" if environment.mappings_namespace == "yarn" else "mojang"
+    return {**_ITEM_REGISTRATION_API[family], "rules": list(_ITEM_REGISTRATION_RULES)}
+
+
 def _equipment_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
     """Exact per-platform equipment API names from the single Fabric table."""
     # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
@@ -136,6 +175,8 @@ class FabricVerticalAKnowledgeSource:
         }
         if key in {"tool_semantics", "weapon_semantics", "armor_semantics", "equipment_platform_api"}:
             content["api"] = _equipment_api(need.environment)
+        if key in {"item_registration", "item_settings"}:
+            content["api"] = _item_registration_api(need.environment)
         provenance = KnowledgeProvenance(
             source_id=self.source_id,
             source_kind=self.source_kind,
