@@ -297,6 +297,8 @@ class ProductFabricTaskContractResolver:
                     "resource_paths": resource_paths,
                     "mutation_paths": mutation_paths,
                 }
+                if str(asset_parameters["texture_strategy"]).upper() == "DERIVE" and "tint" in assets:
+                    asset_parameters.update(_derived_texture_parameters(assets, target_mod_id, "item", item_id))
                 candidates.append(CapabilityCandidate(
                     definition_id="fabric.item_assets",
                     declaration_key=asset_key,
@@ -742,6 +744,26 @@ class ProductExecutionRunner(Protocol):
         ...
 
 
+def _derived_texture_parameters(assets: Mapping[str, Any], namespace: str, kind: str, identifier: str) -> dict[str, Any]:
+    """DERIVE + tint: PD Agent writes `<ns>:<kind>/<id>` from a vanilla texture before the agent runs."""
+    from pd_agent.fabric.textures import TextureError, parse_tint, vanilla_texture_entry
+
+    source = assets.get("texture_reference")
+    tint = assets.get("tint")
+    try:
+        vanilla_texture_entry(str(source))
+        parse_tint(tint)
+    except TextureError as exc:
+        raise ProductFabricTaskContractError(f"derived texture is invalid: {exc}", code="INVALID_ITEM_ASSETS") from None
+    return {
+        "texture_strategy": "DERIVE",
+        "texture_source": source,
+        "tint": tint.upper(),
+        "texture_reference": f"{namespace}:{kind}/{identifier}",
+        "texture_path": f"src/main/resources/assets/{namespace}/textures/{kind}/{identifier}.png",
+    }
+
+
 @dataclass(slots=True)
 class FabricProductExecutionRunner:
     """Adapt product records to the existing Fabric orchestration boundary."""
@@ -782,7 +804,24 @@ class FabricProductExecutionRunner:
             inspector = ProjectInspector()
         snapshot = inspector.inspect(Path(project.workspace_ref))
         contract = contract or self.resolver.resolve(project, task, snapshot)
+        self._prepare_derived_textures(contract, snapshot)
         return self.orchestrator.run(contract, snapshot.project_root, run_id=execution.run_id)
+
+    def _prepare_derived_textures(self, contract: FabricTaskContract, snapshot: Any) -> None:
+        """Write tinted textures the contract asks for; the model cannot produce PNG bytes."""
+        from pd_agent.fabric.textures import derived_texture_specs, materialize_derived_textures
+
+        if not derived_texture_specs(contract):
+            return
+        platform = getattr(contract, "environment_constraints", None)
+        minecraft_version = str(getattr(platform, "minecraft_version", "") or "")
+        roots = [Path(root) for root in (getattr(self.orchestrator, "gradle_user_home", None), Path.home() / ".gradle") if root]
+        materialize_derived_textures(
+            contract,
+            snapshot.project_root,
+            minecraft_version=minecraft_version,
+            search_roots=roots,
+        )
 
 
 __all__ = [

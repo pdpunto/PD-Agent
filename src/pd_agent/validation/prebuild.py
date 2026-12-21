@@ -381,6 +381,14 @@ def _vertical_b_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
                 violations.append(_profile_violation("VERTICAL_B_TEXTURE_MISSING", str(spec["texture_path"]), "declared derived/generated texture is missing"))
         except Exception as exc:
             violations.append(_profile_violation("VERTICAL_B_PATH_INVALID", str(spec["texture_path"]), f"texture path is unsafe: {exc}"))
+        derived_model = parsed.get("item_model")
+        derived_textures = derived_model.get("textures") if isinstance(derived_model, Mapping) else None
+        if isinstance(derived_model, Mapping) and (not isinstance(derived_textures, Mapping) or reference not in derived_textures.values()):
+            violations.append(_profile_violation(
+                "VERTICAL_B_DERIVED_TEXTURE_NOT_USED", model_path,
+                f"item model must use the derived texture PD Agent wrote: set \"textures\": {{\"layer0\": \"{reference}\"}}",
+                observed=derived_textures, expected=reference,
+            ))
 
     recipe_path = paths.get("recipe")
     expected_output = spec.get("expected_output_id", f"{namespace}:{item_id}")

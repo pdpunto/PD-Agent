@@ -49,6 +49,31 @@ Consequences:
 3. Default attributes, loot table key, spawn egg link and spawned instance
    are all observable from a dedicated server. Rendering is not.
 
+## 1b. Product Decision: Tinted Vanilla Textures (2026-12-21)
+
+The promoter decided that early versions recolor vanilla art instead of
+drawing new art: a ruby is a diamond with a red hue, its tools and armor are
+the diamond ones recolored, and a ruby zombie is the vanilla zombie with a
+reddish tone. This adds one transversal lot (T) before Vertical D:
+
+- request: `assets: {"texture_strategy": "DERIVE", "texture_reference":
+  "minecraft:item/diamond_sword", "tint": "#C0203A"}`;
+- PD Agent (not the model) reads the vanilla PNG from the platform Minecraft
+  jar in the Gradle cache, shifts the hue of the dominant saturated color
+  band to the tint hue (other bands such as a wooden handle or a zombie's
+  clothes keep their colors) and writes the PNG into the mod before the agent
+  starts; the transformation is deterministic and needs no new dependency
+  (pure-Python PNG codec);
+- the model only writes the item model pointing at `<ns>:item/<item_id>`;
+  PRE_BUILD checks that reference and the derived file;
+- if the vanilla jar cannot be found, the request degrades to REUSE of the
+  untinted vanilla texture with a warning, never a dead end;
+- mobs (Vertical D) use the same derivation for `textures/entity/<id>.png`
+  and a renderer subclass that returns it;
+- limitation: worn armor keeps the vanilla material look (the equipment
+  asset belongs to custom armor materials, POST-ALPHA); the inventory icon is
+  tinted.
+
 ## 2. Request Shape
 
 Vertical D extends the existing JSON request with an optional top-level
@@ -148,6 +173,7 @@ probes before closure.
 
 | Lot | Content | Closed by |
 | --- | --- | --- |
+| T | PNG codec + dominant-hue tint, resolver DERIVE+tint, workspace preparation step, PRE_BUILD reference check | unit tests + live Codex run with a tinted ruby set |
 | D1 | `fabric/entities.py` profiles + vocabulary; four capabilities in registry/planner | unit tests |
 | D2 | Request resolver: `entities` list -> capabilities, mutations, observations; Fabric API preflight | unit tests |
 | D3 | PRE_BUILD `vertical_d_entity_v1` | unit tests |
@@ -158,6 +184,6 @@ probes before closure.
 
 ## 10. Non-goals
 
-Custom models, custom entity textures (Vertical F), custom AI goals
+Custom models, hand-drawn textures (Vertical F), custom AI goals
 (Vertical E), projectiles, non-living entities, boss bars, breeding rules,
 entity block interactions and custom spawn restrictions.
