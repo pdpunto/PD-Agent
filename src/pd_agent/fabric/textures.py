@@ -166,15 +166,25 @@ def parse_tint(tint: str) -> tuple[int, int, int]:
     return int(tint[1:3], 16), int(tint[3:5], 16), int(tint[5:7], 16)
 
 
-def tint_dominant_hue(image: RgbaImage, tint: str, *, band: float = 1 / 12) -> RgbaImage:
+def tint_dominant_hue(
+    image: RgbaImage,
+    tint: str,
+    *,
+    band: float = 1 / 12,
+    protected_colors: frozenset[tuple[int, int, int]] = frozenset(),
+) -> RgbaImage:
     """Recolor the dominant saturated hue band to the tint, keeping shading.
 
-    Pixels outside the band (a wooden handle, a zombie's clothes) keep their
-    colors. A texture without saturated color (iron, stone) is colorized as a
-    whole.
+    Pixels outside the band (a zombie's clothes) and protected colors (the
+    vanilla stick palette of tool handles) keep their colors. A texture without
+    saturated color (iron, stone) is colorized as a whole, except protected
+    colors.
     """
     target_h, target_s, _ = colorsys.rgb_to_hsv(*(channel / 255 for channel in parse_tint(tint)))
-    hsv = [colorsys.rgb_to_hsv(r / 255, g / 255, b / 255) if a else None for r, g, b, a in image.pixels]
+    hsv = [
+        colorsys.rgb_to_hsv(r / 255, g / 255, b / 255) if a and (r, g, b) not in protected_colors else None
+        for r, g, b, a in image.pixels
+    ]
     saturated = [value for value in hsv if value is not None and value[1] >= 0.2 and value[2] >= 0.15]
     if saturated:
         bins = [0] * 36
@@ -214,6 +224,17 @@ def placeholder_texture(tint: str, size: int = 16) -> RgbaImage:
         for y in range(size) for x in range(size)
     )
     return RgbaImage(size, size, pixels)
+
+
+HANDLE_REFERENCE = "minecraft:item/stick"
+
+
+def protected_handle_colors(jars: Iterable[Path]) -> frozenset[tuple[int, int, int]]:
+    """Colors of the vanilla stick: tool and weapon handles reuse them exactly."""
+    data = read_vanilla_texture(HANDLE_REFERENCE, jars)
+    if data is None:
+        return frozenset()
+    return frozenset(pixel[:3] for pixel in decode_png(data).pixels if pixel[3])
 
 
 def vanilla_texture_entry(reference: str) -> str:
@@ -282,6 +303,7 @@ def materialize_derived_textures(
 ) -> tuple[DerivedTexture, ...]:
     """Write every tinted texture the contract declares, before the agent runs."""
     jars = find_vanilla_jars(minecraft_version, search_roots)
+    handle_colors = protected_handle_colors(jars)
     results = []
     for spec in derived_texture_specs(contract):
         relative = str(spec["texture_path"]).replace("\\", "/")
@@ -291,7 +313,7 @@ def materialize_derived_textures(
         if source_bytes is None:
             image, status = placeholder_texture(spec["tint"]), "PLACEHOLDER"
         else:
-            image, status = tint_dominant_hue(decode_png(source_bytes), spec["tint"]), "DERIVED"
+            image, status = tint_dominant_hue(decode_png(source_bytes), spec["tint"], protected_colors=handle_colors), "DERIVED"
         target = Path(project_root) / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(encode_png(image))
@@ -310,6 +332,7 @@ __all__ = [
     "materialize_derived_textures",
     "parse_tint",
     "placeholder_texture",
+    "protected_handle_colors",
     "read_vanilla_texture",
     "tint_dominant_hue",
     "vanilla_texture_entry",

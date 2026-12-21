@@ -60,8 +60,9 @@ reddish tone. This adds one transversal lot (T) before Vertical D:
   "minecraft:item/diamond_sword", "tint": "#C0203A"}`;
 - PD Agent (not the model) reads the vanilla PNG from the platform Minecraft
   jar in the Gradle cache, shifts the hue of the dominant saturated color
-  band to the tint hue (other bands such as a wooden handle or a zombie's
-  clothes keep their colors) and writes the PNG into the mod before the agent
+  band to the tint hue (other bands such as a zombie's clothes keep their
+  colors, and the exact vanilla stick palette is protected so tool handles
+  stay wooden even when they outnumber the head pixels) and writes the PNG into the mod before the agent
   starts; the transformation is deterministic and needs no new dependency
   (pure-Python PNG codec);
 - the model only writes the item model pointing at `<ns>:item/<item_id>`;
@@ -187,3 +188,16 @@ probes before closure.
 Custom models, hand-drawn textures (Vertical F), custom AI goals
 (Vertical E), projectiles, non-living entities, boss bars, breeding rules,
 entity block interactions and custom spawn restrictions.
+
+## 11. Lot T Evidence (2026-12-21)
+
+- PNG codec: all 1443 vanilla item and entity textures of the 1.21.11 jar
+  decode and re-encode losslessly.
+- Visual check on diamond, all diamond tools and armor icons, iron and gold
+  tools and the zombie skin: the material recolors, handles stay wooden,
+  zombie clothes keep their colors.
+- Live Codex run (1.21.11, ruby set derived from diamond with `#C0203A`):
+  COMPLETE with 7 Codex calls, 1 build and the first runtime PASS; the
+  built jar contains the four tinted textures and every item model points
+  at `pdagentl11:item/<id>`. This run exposed the pickaxe handle problem
+  fixed by the protected stick palette.

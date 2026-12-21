@@ -139,3 +139,16 @@ def test_prebuild_requires_the_item_model_to_use_the_derived_texture(tmp_path: P
     codes = {item.code for item in PreBuildWorkspaceValidator().validate(root, contract).violations}
     assert "VERTICAL_B_DERIVED_TEXTURE_NOT_USED" not in codes
     assert "VERTICAL_B_TEXTURE_MISSING" not in codes
+
+
+def test_protected_handle_colors_keep_a_tool_handle_even_when_it_dominates() -> None:
+    head = (60, 220, 210, 255)
+    image = RgbaImage(5, 1, (head, BROWN, BROWN, BROWN, CLEAR))
+    tinted = tint_dominant_hue(image, RUBY, protected_colors=frozenset({BROWN[:3]}))
+    assert tinted.pixels[1:] == (BROWN, BROWN, BROWN, CLEAR)
+    assert tinted.pixels[0][0] > tinted.pixels[0][1]
+
+    gray_tool = RgbaImage(3, 1, ((180, 180, 180, 255), (120, 120, 120, 255), BROWN))
+    tinted_gray = tint_dominant_hue(gray_tool, RUBY, protected_colors=frozenset({BROWN[:3]}))
+    assert tinted_gray.pixels[2] == BROWN
+    assert all(pixel[0] > pixel[1] for pixel in tinted_gray.pixels[:2])
