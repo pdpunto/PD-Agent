@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+
+from pd_agent.brain import (
+    FabricBrainOrchestrator,
+    FabricVerticalAKnowledgeSource,
+    KnowledgeService,
+    PreCodeKnowledgeNeedDeriver,
+)
+from pd_agent.core import FabricTaskContract
+from tests.unit.test_m3_vertical_a_brain import LEGACY, MODERN
+from tests.unit.test_m3_vertical_d_resolver import ruby_zombie_payload
+
+SIGNALS = ("fabric.item", "fabric.item_assets", "fabric.entity")
+EXPECTED_DOMAINS = {
+    "vertical_d_composition", "entity_registration", "entity_attributes", "entity_rendering",
+    "entity_drops", "spawn_egg", "natural_spawn", "entity_platform_api",
+}
+
+
+def _needs(environment, signals=SIGNALS):
+    return PreCodeKnowledgeNeedDeriver().derive(
+        json.dumps(ruby_zombie_payload()), environment, capability_signals=signals
+    ).needs
+
+
+def _served(environment) -> dict:
+    source = FabricVerticalAKnowledgeSource()
+    results = [source.resolve(need, offline=True) for need in _needs(environment)]
+    assert all(result.status.value == "SUCCESS" for result in results), [result.error for result in results]
+    return {result.items[0].content["domain"]: result.items[0] for result in results}
+
+
+def test_entity_knowledge_fits_exactly_eight_needs() -> None:
+    needs = _needs(LEGACY)
+    assert len(needs) == 8
+    assert {need.query for need in needs} == EXPECTED_DOMAINS
+    assert all(need.id.startswith("pre-code:vertical-d:") for need in needs)
+
+
+def test_entity_request_is_detected_from_json_without_capability_signals() -> None:
+    assert {need.query for need in _needs(MODERN, signals=())} == EXPECTED_DOMAINS
+
+
+def test_entities_win_over_equipment_when_both_are_present() -> None:
+    payload = ruby_zombie_payload()
+    payload["items"][0]["equipment"] = {"family": "tool", "subtype": "pickaxe", "material": "iron"}
+    needs = PreCodeKnowledgeNeedDeriver().derive(json.dumps(payload), LEGACY).needs
+    assert {need.query for need in needs} == EXPECTED_DOMAINS
+
+
+def test_curated_source_serves_exact_entity_api_per_platform() -> None:
+    legacy = {key: item.content.get("api", {}) for key, item in _served(LEGACY).items()}
+    modern = {key: item.content.get("api", {}) for key, item in _served(MODERN).items()}
+
+    assert "EntityType.Builder.create(<EntityClass>::new, SpawnGroup.MONSTER).dimensions(0.6F, 1.95F)" in legacy["entity_registration"]["entity_type_register"]["zombie"]
+    assert "EntityType.Builder.of(<EntityClass>::new, MobCategory.CREATURE).sized(0.9F, 1.4F)" in modern["entity_registration"]["entity_type_register"]["cow"]
+    assert "ZombieEntity.createZombieAttributes()" in legacy["entity_attributes"]["attributes_register"]["zombie"]
+    assert "Zombie.createAttributes()" in modern["entity_attributes"]["attributes_register"]["zombie"]
+    assert legacy["entity_attributes"]["attribute_constants"]["max_health"] == "EntityAttributes.MAX_HEALTH"
+    assert ".spawnEgg(TYPE).registryKey(EGG_KEY)" in legacy["spawn_egg"]["spawn_egg_register"]
+    assert ".spawnEgg(TYPE).setId(EGG_KEY)" in modern["spawn_egg"]["spawn_egg_register"]
+    assert "getTexture(ZombieEntityRenderState state)" in legacy["entity_rendering"]["client_renderer_tinted"]["zombie"]
+    assert "getTextureLocation(PigRenderState state)" in modern["entity_rendering"]["client_renderer_tinted"]["pig"]
+    assert "new SpiderRenderer<<EntityClass>>(context)" in modern["entity_rendering"]["client_renderer"]["spider"]
+    assert modern["natural_spawn"]["dimension_selectors"]["nether"] == "BiomeSelectors.foundInTheNether()"
+    assert "net.minecraft.entity.mob.ZombieEntity" in legacy["entity_platform_api"]["imports"]
+    assert "net.minecraft.world.entity.monster.zombie.Zombie" in modern["entity_platform_api"]["imports"]
+    assert not any(name.startswith("net.minecraft.world.entity") for name in legacy["entity_platform_api"]["imports"])
+    assert "BuiltInRegistries.ITEM" in modern["entity_registration"]["item_registration"]["register"]
+
+
+def test_served_entity_knowledge_stays_compact() -> None:
+    served = _served(MODERN)
+    assert sum(len(json.dumps(item.content)) for item in served.values()) < 16000
+
+
+def test_entity_domains_are_tagged_vertical_d_and_drops_have_no_java_api() -> None:
+    served = _served(MODERN)
+    assert {item.metadata["capability"] for item in served.values()} == {"vertical_d"}
+    drops = served["entity_drops"].content
+    assert "api" not in drops
+    assert "loot_table/entities/<entity_id>.json" in drops["summary"]
+    assert "EntityTypes" in served["entity_platform_api"].content["summary"]
+
+
+def test_brain_on_injects_vertical_d_context() -> None:
+    contract = FabricTaskContract(
+        task_id="vertical-d",
+        revision="1",
+        goal=json.dumps(ruby_zombie_payload()),
+        requirements=(),
+        required_capabilities=SIGNALS,
+    )
+    result = FabricBrainOrchestrator(
+        knowledge_service=KnowledgeService((FabricVerticalAKnowledgeSource(),))
+    ).prepare(contract=contract, environment=MODERN, brain_enabled=True)
+    assert len(result.needs) == 8
+    assert result.injected_context_item_ids

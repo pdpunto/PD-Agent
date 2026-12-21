@@ -165,6 +165,87 @@ ENTITY_API_PROFILES: Mapping[str, EntityApiProfile] = {
 }
 
 
+BASE_DIMENSIONS: Mapping[str, tuple[float, float]] = {
+    "zombie": (0.6, 1.95), "spider": (1.4, 0.9), "pig": (0.9, 0.9), "cow": (0.9, 1.4),
+}
+DIMENSION_SELECTORS: Mapping[str, str] = {
+    "overworld": "BiomeSelectors.foundInOverworld()",
+    "nether": "BiomeSelectors.foundInTheNether()",
+    "end": "BiomeSelectors.foundInTheEnd()",
+}
+
+# Names that differ per mapping family beyond the EntityApiProfile table, read with javap.
+_SNIPPET_NAMES: Mapping[str, Mapping[str, str]] = {
+    "yarn_1_21_11": {
+        "world": "World", "world_import": "net.minecraft.world.World",
+        "identifier": "Identifier.of", "key_class": "RegistryKey", "key_create": "RegistryKey.of",
+        "keys": "RegistryKeys", "entity_registry": "Registries.ENTITY_TYPE", "item_registry": "Registries.ITEM",
+        "settings_key": ".registryKey(", "context": "EntityRendererFactory.Context",
+        "context_import": "net.minecraft.client.render.entity.EntityRendererFactory",
+        "client_initializer_import": "net.fabricmc.api.ClientModInitializer",
+    },
+    "mojang_26_2": {
+        "world": "Level", "world_import": "net.minecraft.world.level.Level",
+        "identifier": "Identifier.fromNamespaceAndPath", "key_class": "ResourceKey", "key_create": "ResourceKey.create",
+        "keys": "Registries", "entity_registry": "BuiltInRegistries.ENTITY_TYPE", "item_registry": "BuiltInRegistries.ITEM",
+        "settings_key": ".setId(", "context": "EntityRendererProvider.Context",
+        "context_import": "net.minecraft.client.renderer.entity.EntityRendererProvider",
+        "client_initializer_import": "net.fabricmc.api.ClientModInitializer",
+    },
+}
+
+
+def entity_api_snippets(api_profile: str, base: str) -> dict[str, Any]:
+    """Exact per-platform Java snippets for one basic mob (placeholders in <angle brackets>)."""
+    profile = ENTITY_API_PROFILES[api_profile]
+    api = profile.bases[base]
+    names = _SNIPPET_NAMES[api_profile]
+    width, height = BASE_DIMENSIONS[base]
+    generic = "<<EntityClass>>" if base == "spider" else ""
+    group = profile.spawn_group_constant(base)
+    texture = f'{names["identifier"]}("<namespace>", "textures/entity/<entity_id>.png")'
+    return {
+        "api_profile": profile.api_profile,
+        "entity_class": (
+            f"public class <EntityClass> extends {api.base_class} {{ "
+            f"public <EntityClass>(EntityType<? extends {api.base_class}> type, {names['world']} world) {{ super(type, world); }} }}"
+        ),
+        "entity_type_key": (
+            f'{names["key_class"]}<EntityType<?>> KEY = {names["key_create"]}({names["keys"]}.ENTITY_TYPE, '
+            f'{names["identifier"]}("<namespace>", "<entity_id>"));'
+        ),
+        "entity_type_register": (
+            f"EntityType<<EntityClass>> TYPE = Registry.register({names['entity_registry']}, KEY, "
+            f"{profile.builder_call}<EntityClass>::new, {group}){profile.size_call}{width}F, {height}F).build(KEY));"
+        ),
+        "attributes_register": (
+            f"FabricDefaultAttributeRegistry.register(TYPE, {api.attributes_call}"
+            f".add({profile.attribute_constant('max_health')}, <max_health>));"
+        ),
+        "attribute_constants": {name: profile.attribute_constant(name) for name in ATTRIBUTE_RANGES},
+        "spawn_egg_register": (
+            f'{names["key_class"]}<Item> EGG_KEY = {names["key_create"]}({names["keys"]}.ITEM, '
+            f'{names["identifier"]}("<namespace>", "<spawn_egg_item_id>")); '
+            f"Item EGG = Registry.register({names['item_registry']}, EGG_KEY, new SpawnEggItem(new {profile.settings_class}()"
+            f"{profile.spawn_egg_call}TYPE){names['settings_key']}EGG_KEY)));"
+        ),
+        "natural_spawn": f"BiomeModifications.addSpawn(<selector>, {group}, TYPE, <weight>, <min_group>, <max_group>);",
+        "dimension_selectors": dict(DIMENSION_SELECTORS),
+        "client_renderer": (
+            f"{profile.renderer_registry_call}<EntityClass>.TYPE, context -> new {api.renderer_class}{generic}(context));"
+        ),
+        "client_renderer_tinted": (
+            f"{profile.renderer_registry_call}<EntityClass>.TYPE, context -> new {api.renderer_class}{generic}(context) {{ "
+            f"@Override public Identifier {profile.texture_method}({api.render_state_class} state) {{ return {texture}; }} }});"
+        ),
+        "imports": [
+            *profile.imports,
+            api.base_import, api.renderer_import, api.render_state_import,
+            names["world_import"], names["context_import"], names["client_initializer_import"],
+        ],
+    }
+
+
 def entity_api_profile_for_platform(platform_id: str) -> EntityApiProfile:
     for profile in ENTITY_API_PROFILES.values():
         if profile.platform_id == platform_id:
@@ -224,6 +305,9 @@ def validate_entity_parameters(parameters: Mapping[str, Any]) -> None:
 
 __all__ = [
     "ATTRIBUTE_RANGES",
+    "BASE_DIMENSIONS",
+    "DIMENSION_SELECTORS",
+    "entity_api_snippets",
     "ENTITY_API_PROFILES",
     "ENTITY_BASES",
     "EntityApiProfile",

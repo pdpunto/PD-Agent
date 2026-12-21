@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -67,9 +68,20 @@ _VERTICAL_C_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
     ("equipment_assets_recipes", "equipment assets and recipes", KnowledgeType.PATTERN, "Equipment items reuse the standalone item model, language entry and texture strategy, and ordinary crafting recipes whose output is the equipment item."),
     ("equipment_platform_api", "equipment platform api", KnowledgeType.CONCEPT, "Equipment source must use the exact API names of the resolved platform profile."),
 )
+_VERTICAL_D_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
+    ("vertical_d_composition", "basic mob", KnowledgeType.CAPABILITY, "A basic mob is a subclass of one vanilla base (zombie, spider, pig or cow) that keeps the vanilla AI, model and sounds. Put the entity class with its registration in the main source path of the contract, call a static register method of it from ModInitializer.onInitialize, and put the renderer in the contract client source class (a ClientModInitializer) listed under \"client\" in fabric.mod.json entrypoints. Items of the same task (for example a drop item) are registered as standalone items. PD Agent writes tinted PNG textures before you start; never write or edit PNG files."),
+    ("entity_registration", "entity registration", KnowledgeType.API, "Register the EntityType once, statically, with the platform builder, the vanilla size of the base and a registry key built from the namespace and entity id; the constructor takes the EntityType and the world and calls super."),
+    ("entity_attributes", "entity attributes", KnowledgeType.API, "Default attributes are registered once with FabricDefaultAttributeRegistry.register from the vanilla attribute builder of the base; .add(<attribute>, <value>) overrides only the declared attributes, the rest keep vanilla values."),
+    ("entity_rendering", "entity rendering", KnowledgeType.API, "The client entrypoint registers the vanilla renderer of the base for the new type. With a tint, an anonymous renderer subclass overrides the texture method to return <namespace>:textures/entity/<entity_id>.png; without a tint the vanilla renderer is used unchanged."),
+    ("entity_drops", "entity drops", KnowledgeType.PATTERN, "Drops are an entity loot table at data/<namespace>/loot_table/entities/<entity_id>.json: {\"type\": \"minecraft:entity\", \"pools\": [...]} with one pool per drop, an item entry {\"type\": \"minecraft:item\", \"name\": \"<item id>\"} and a minecraft:set_count function with a uniform count from min to max. The entity type finds it by default; no Java code is needed. Recipe ingredients are plain namespaced id strings."),
+    ("spawn_egg", "spawn egg", KnowledgeType.PATTERN, "The spawn egg is a SpawnEggItem registered in the entity class after the type, built from item settings with the spawnEgg(TYPE) call and the item registry key. Resources: models/item/<egg>.json (parent minecraft:item/generated, layer0 the contract egg texture), items/<egg>.json ({\"model\": {\"type\": \"minecraft:model\", \"model\": \"<namespace>:item/<egg>\"}}) and the item.<namespace>.<egg> language entry next to entity.<namespace>.<entity_id>."),
+    ("natural_spawn", "natural spawn", KnowledgeType.API, "Natural spawning uses BiomeModifications.addSpawn with the biome selector of the declared dimension, the spawn group of the base, the type, the declared weight and group sizes, called once during initialization."),
+    ("entity_platform_api", "entity platform api", KnowledgeType.CONCEPT, "Entity source must use the exact API names and imports of the resolved platform profile; on 26.2 vanilla entity type constants live in EntityTypes, not EntityType."),
+)
 _VERTICAL_C_KEYS = frozenset(item[0] for item in _VERTICAL_C_DOMAINS)
+_VERTICAL_D_KEYS = frozenset(item[0] for item in _VERTICAL_D_DOMAINS)
 _VERTICAL_B_KEYS = frozenset(item[0] for item in _DOMAINS[8:])
-_ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS)
+_ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS, *_VERTICAL_D_DOMAINS)
 
 
 # Registration verified by real builds and runtime harness runs on each platform.
@@ -132,6 +144,37 @@ def _equipment_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
     }
 
 
+_ENTITY_DOMAIN_KEYS: dict[str, tuple[str, ...]] = {
+    "entity_registration": ("entity_class", "entity_type_key", "entity_type_register"),
+    "entity_attributes": ("attributes_register", "attribute_constants"),
+    "entity_rendering": ("client_renderer", "client_renderer_tinted"),
+    "spawn_egg": ("spawn_egg_register",),
+    "natural_spawn": ("natural_spawn", "dimension_selectors"),
+    "entity_platform_api": ("imports",),
+}
+
+
+def _entity_api(environment: KnowledgeEnvironment, domain: str) -> dict[str, Any]:
+    """The slice of the exact per-platform entity snippets one domain needs, from the single Fabric table."""
+    # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
+    from pd_agent.fabric.entities import ENTITY_BASES, entity_api_snippets
+
+    api_profile = "yarn_1_21_11" if environment.mappings_namespace == "yarn" else "mojang_26_2"
+    snippets = {base: entity_api_snippets(api_profile, base) for base in ENTITY_BASES}
+    api: dict[str, Any] = {"api_profile": api_profile}
+    for key in _ENTITY_DOMAIN_KEYS[domain]:
+        values = {base: snippet[key] for base, snippet in snippets.items()}
+        if key == "imports":
+            api[key] = sorted({name for names in values.values() for name in names})
+        elif len({json.dumps(value, sort_keys=True) for value in values.values()}) == 1:
+            api[key] = values["zombie"]
+        else:
+            api[key] = values
+    if domain == "entity_registration":
+        api["item_registration"] = _item_registration_api(environment)
+    return api
+
+
 @dataclass(slots=True)
 class FabricVerticalAKnowledgeSource:
     """Serve only generic Vertical A facts for explicitly supported environments."""
@@ -177,6 +220,8 @@ class FabricVerticalAKnowledgeSource:
             content["api"] = _equipment_api(need.environment)
         if key in {"item_registration", "item_settings"}:
             content["api"] = _item_registration_api(need.environment)
+        if key in _ENTITY_DOMAIN_KEYS:
+            content["api"] = _entity_api(need.environment, key)
         provenance = KnowledgeProvenance(
             source_id=self.source_id,
             source_kind=self.source_kind,
@@ -196,7 +241,11 @@ class FabricVerticalAKnowledgeSource:
             provenance=provenance,
             metadata={
                 "record_identity": hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest(),
-                "capability": "vertical_c" if key in _VERTICAL_C_KEYS else "vertical_b" if key in _VERTICAL_B_KEYS else "vertical_a",
+                "capability": (
+                    "vertical_d" if key in _VERTICAL_D_KEYS
+                    else "vertical_c" if key in _VERTICAL_C_KEYS
+                    else "vertical_b" if key in _VERTICAL_B_KEYS else "vertical_a"
+                ),
             },
             version_sensitive=True,
         )
