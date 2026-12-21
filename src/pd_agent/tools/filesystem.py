@@ -203,9 +203,11 @@ class SearchTextTool:
         raw_paths = arguments.get("paths") or ["."]
         search_roots = [resolver.resolve_relative(raw_path) for raw_path in raw_paths]
         file_candidates: list[Path] = []
+        explicit_files: set[Path] = set()
         for root in search_roots:
             if root.is_file():
                 file_candidates.append(root)
+                explicit_files.add(root)
             elif root.is_dir():
                 file_candidates.extend(
                     sorted(
@@ -221,6 +223,7 @@ class SearchTextTool:
                 raise ToolExecutionError(f"search path is not readable: {root}")
 
         matches: list[dict[str, Any]] = []
+        skipped_binary_files: list[str] = []
         truncated = False
         for file_path in sorted(
             dict.fromkeys(file_candidates),
@@ -229,7 +232,11 @@ class SearchTextTool:
             try:
                 text = file_path.read_text(encoding="utf-8")
             except UnicodeDecodeError as exc:
-                raise ToolExecutionError(f"binary file not supported: {file_path}") from exc
+                if file_path in explicit_files:
+                    raise ToolExecutionError(f"binary file not supported: {file_path}") from exc
+                # A directory search skips binaries (e.g. gradle-wrapper.jar) instead of failing.
+                skipped_binary_files.append(str(file_path.relative_to(context.project_root)))
+                continue
             for line_number, line in enumerate(text.splitlines(), start=1):
                 column = line.find(query)
                 if column < 0:
@@ -255,6 +262,7 @@ class SearchTextTool:
             "paths": [str(path.relative_to(context.project_root)) for path in search_roots],
             "matches": matches,
             "match_count": len(matches),
+            "skipped_binary_files": skipped_binary_files,
             "truncated": truncated,
             "limit_bytes": context.limits.max_tool_output_bytes,
             "limit_results": max_results,

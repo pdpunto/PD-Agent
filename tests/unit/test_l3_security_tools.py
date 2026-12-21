@@ -351,3 +351,22 @@ def test_symlink_escape_rejected_when_supported(tmp_path: Path) -> None:
     )
 
     assert result.status == ToolResultStatus.REJECTED
+
+
+def test_directory_search_skips_binary_files_but_explicit_binary_still_fails(tmp_path: Path) -> None:
+    root = _prepare_project(tmp_path)
+    (root / "gradle").mkdir()
+    (root / "gradle" / "wrapper.jar").write_bytes(b"PK\x03\x04\xff\xfe\x00ArmorMaterials")
+    (root / "Helmet.java").write_text("import ArmorMaterials;\n", encoding="utf-8")
+    executor, context, _storage, _run_id = _make_executor(root)
+
+    found = executor.execute(ToolCall(call_id="s1", tool_name="search_text", arguments={"query": "ArmorMaterials"}), context)
+    explicit = executor.execute(
+        ToolCall(call_id="s2", tool_name="search_text", arguments={"query": "x", "paths": ["gradle/wrapper.jar"]}),
+        context,
+    )
+
+    assert found.status is ToolResultStatus.SUCCESS
+    assert [match["path"] for match in found.output["matches"]] == ["Helmet.java"]
+    assert found.output["skipped_binary_files"] == [str(Path("gradle/wrapper.jar"))]
+    assert explicit.status is not ToolResultStatus.SUCCESS

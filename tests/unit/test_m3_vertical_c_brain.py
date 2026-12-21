@@ -60,6 +60,10 @@ def test_curated_source_serves_exact_api_names_per_platform() -> None:
     assert modern_api["armor_call"] == "new Item.Properties().humanoidArmor(ArmorMaterials.IRON, ArmorType.HELMET)"
     assert legacy_api["chain_armor_material"] == "ArmorMaterials.CHAIN"
     assert modern_api["chain_armor_material"] == "ArmorMaterials.CHAINMAIL"
+    assert "net.minecraft.item.equipment.ArmorMaterials" in legacy_api["imports"]
+    assert "net.minecraft.item.equipment.EquipmentType" in legacy_api["imports"]
+    assert "net.minecraft.world.item.equipment.ArmorType" in modern_api["imports"]
+    assert not any(name.startswith("net.minecraft.world.") for name in legacy_api["imports"])
     assert "Item.Settings" not in json.dumps(served["26.2"]["tool_semantics"].content)
     assert served["26.2"]["tool_semantics"].metadata["capability"] == "vertical_c"
 

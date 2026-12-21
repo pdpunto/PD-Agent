@@ -89,6 +89,7 @@ def _equipment_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
         ),
         "chain_armor_material": profile.armor_material_constant("chain"),
         "armor_slot_class": profile.armor_slot_class,
+        "imports": list(profile.imports),
     }
 
 

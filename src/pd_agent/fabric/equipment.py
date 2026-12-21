@@ -49,6 +49,7 @@ class EquipmentApiProfile:
     tool_material_class: str
     armor_material_class: str
     armor_material_names: Mapping[str, str]
+    imports: tuple[str, ...] = ()
 
     def tool_material_constant(self, material: str) -> str:
         return f"{self.tool_material_class}.{material.upper()}"
@@ -75,6 +76,12 @@ EQUIPMENT_API_PROFILES: Mapping[str, EquipmentApiProfile] = {
         tool_material_class="ToolMaterial",
         armor_material_class="ArmorMaterials",
         armor_material_names={"chain": "CHAIN"},
+        imports=(
+            "net.minecraft.item.Item",
+            "net.minecraft.item.ToolMaterial",
+            "net.minecraft.item.equipment.ArmorMaterials",
+            "net.minecraft.item.equipment.EquipmentType",
+        ),
     ),
     "mojang_26_2": EquipmentApiProfile(
         api_profile="mojang_26_2",
@@ -85,6 +92,12 @@ EQUIPMENT_API_PROFILES: Mapping[str, EquipmentApiProfile] = {
         tool_material_class="ToolMaterial",
         armor_material_class="ArmorMaterials",
         armor_material_names={"chain": "CHAINMAIL"},
+        imports=(
+            "net.minecraft.world.item.Item",
+            "net.minecraft.world.item.ToolMaterial",
+            "net.minecraft.world.item.equipment.ArmorMaterials",
+            "net.minecraft.world.item.equipment.ArmorType",
+        ),
     ),
 }
 
