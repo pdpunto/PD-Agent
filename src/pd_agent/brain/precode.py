@@ -130,7 +130,10 @@ class PreCodeKnowledgeNeedDeriver:
         if self._is_vertical_a(text):
             return self._derive_vertical_a(environment)
         if self._is_vertical_d(text):
-            return self._derive_domains(environment, "vertical-d", "Vertical D", _VERTICAL_D_DOMAINS)
+            # Only the vanilla bases the request uses, so the served snippets fit the context budget.
+            bases = tuple(sorted(set(re.findall(r'"base"\s*:\s*"(zombie|spider|pig|cow)"', text))))
+            domains = tuple((domain, kind, (*hints, *(f"base:{base}" for base in bases))) for domain, kind, hints in _VERTICAL_D_DOMAINS)
+            return self._derive_domains(environment, "vertical-d", "Vertical D", domains)
         if self._is_vertical_c(text):
             return self._derive_vertical_c(environment)
         if self._is_vertical_b(text):

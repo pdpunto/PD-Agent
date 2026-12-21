@@ -19,15 +19,15 @@ EXPECTED_DOMAINS = {
 }
 
 
-def _needs(environment, signals=SIGNALS):
+def _needs(environment, signals=SIGNALS, payload=None):
     return PreCodeKnowledgeNeedDeriver().derive(
-        json.dumps(ruby_zombie_payload()), environment, capability_signals=signals
+        json.dumps(payload or ruby_zombie_payload()), environment, capability_signals=signals
     ).needs
 
 
-def _served(environment) -> dict:
+def _served(environment, payload=None) -> dict:
     source = FabricVerticalAKnowledgeSource()
-    results = [source.resolve(need, offline=True) for need in _needs(environment)]
+    results = [source.resolve(need, offline=True) for need in _needs(environment, payload=payload)]
     assert all(result.status.value == "SUCCESS" for result in results), [result.error for result in results]
     return {result.items[0].content["domain"]: result.items[0] for result in results}
 
@@ -51,8 +51,12 @@ def test_entities_win_over_equipment_when_both_are_present() -> None:
 
 
 def test_curated_source_serves_exact_entity_api_per_platform() -> None:
-    legacy = {key: item.content.get("api", {}) for key, item in _served(LEGACY).items()}
-    modern = {key: item.content.get("api", {}) for key, item in _served(MODERN).items()}
+    payload = ruby_zombie_payload()
+    payload["entities"] += [
+        {"declaration_key": key, "entity_id": key, "base": key} for key in ("spider", "pig", "cow")
+    ]
+    legacy = {key: item.content.get("api", {}) for key, item in _served(LEGACY, payload).items()}
+    modern = {key: item.content.get("api", {}) for key, item in _served(MODERN, payload).items()}
 
     assert "EntityType.Builder.create(<EntityClass>::new, SpawnGroup.MONSTER).dimensions(0.6F, 1.95F)" in legacy["entity_registration"]["entity_type_register"]["zombie"]
     assert "EntityType.Builder.of(<EntityClass>::new, MobCategory.CREATURE).sized(0.9F, 1.4F)" in modern["entity_registration"]["entity_type_register"]["cow"]
@@ -71,9 +75,24 @@ def test_curated_source_serves_exact_entity_api_per_platform() -> None:
     assert "BuiltInRegistries.ITEM" in modern["entity_registration"]["item_registration"]["register"]
 
 
-def test_served_entity_knowledge_stays_compact() -> None:
-    served = _served(MODERN)
-    assert sum(len(json.dumps(item.content)) for item in served.values()) < 16000
+def test_all_entity_domains_fit_the_knowledge_context_budget() -> None:
+    from pd_agent.brain.models import KnowledgeRetrievalResult, KnowledgeRetrievalStatus
+    from pd_agent.context.knowledge import KnowledgeContextSource, _context_bytes
+
+    budget = KnowledgeContextSource().max_context_bytes
+    for environment in (LEGACY, MODERN):
+        source = FabricVerticalAKnowledgeSource()
+        total = 0
+        for need in _needs(environment):
+            item = source.resolve(need, offline=True).items[0]
+            total += _context_bytes(KnowledgeRetrievalResult(KnowledgeRetrievalStatus.SUCCESS, need, (item,)), item)
+        assert total <= budget, (environment.minecraft_version, total, budget)
+
+
+def test_only_the_requested_bases_are_served() -> None:
+    api = _served(MODERN)["entity_registration"].content["api"]
+    assert "extends Zombie" in api["entity_class"]
+    assert "Cow" not in json.dumps(api)
 
 
 def test_entity_domains_are_tagged_vertical_d_and_drops_have_no_java_api() -> None:

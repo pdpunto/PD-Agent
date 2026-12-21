@@ -154,20 +154,24 @@ _ENTITY_DOMAIN_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _entity_api(environment: KnowledgeEnvironment, domain: str) -> dict[str, Any]:
-    """The slice of the exact per-platform entity snippets one domain needs, from the single Fabric table."""
+def _entity_api(environment: KnowledgeEnvironment, domain: str, hints: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The slice of the exact per-platform entity snippets one domain needs, from the single Fabric table.
+
+    A need may name the requested bases with `base:<name>` hints; only those are served.
+    """
     # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
     from pd_agent.fabric.entities import ENTITY_BASES, entity_api_snippets
 
     api_profile = "yarn_1_21_11" if environment.mappings_namespace == "yarn" else "mojang_26_2"
-    snippets = {base: entity_api_snippets(api_profile, base) for base in ENTITY_BASES}
+    wanted = [base for base in ENTITY_BASES if f"base:{base}" in hints] or list(ENTITY_BASES)
+    snippets = {base: entity_api_snippets(api_profile, base) for base in wanted}
     api: dict[str, Any] = {"api_profile": api_profile}
     for key in _ENTITY_DOMAIN_KEYS[domain]:
         values = {base: snippet[key] for base, snippet in snippets.items()}
         if key == "imports":
             api[key] = sorted({name for names in values.values() for name in names})
         elif len({json.dumps(value, sort_keys=True) for value in values.values()}) == 1:
-            api[key] = values["zombie"]
+            api[key] = next(iter(values.values()))
         else:
             api[key] = values
     if domain == "entity_registration":
@@ -221,7 +225,7 @@ class FabricVerticalAKnowledgeSource:
         if key in {"item_registration", "item_settings"}:
             content["api"] = _item_registration_api(need.environment)
         if key in _ENTITY_DOMAIN_KEYS:
-            content["api"] = _entity_api(need.environment, key)
+            content["api"] = _entity_api(need.environment, key, tuple(need.hints))
         provenance = KnowledgeProvenance(
             source_id=self.source_id,
             source_kind=self.source_kind,
