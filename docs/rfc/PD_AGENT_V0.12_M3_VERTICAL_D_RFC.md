@@ -2,7 +2,7 @@
 
 ## Status
 
-`RFC + IMP - VERTICAL D (basic mobs / entities)`
+`CLOSED - VERTICAL D (basic mobs / entities)`; see `docs/validation/PD_AGENT_V0.12_M3_VERTICAL_D_CLOSURE.md`.
 
 Single document: research evidence, specification and implementation plan.
 Scope comes from `docs/roadmap/PD_AGENT_ROADMAP_TO_ALPHA.md` ("Mobs /
