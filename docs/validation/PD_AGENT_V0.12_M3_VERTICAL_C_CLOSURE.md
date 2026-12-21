@@ -91,6 +91,11 @@ The model repaired from compile feedback (`ResourceLocation` -> `Identifier`,
 registry registration signature) and from one runtime startup failure
 (`Item id not set`) before the final runtime PASS.
 
+Run 9 (26.2, after adding verified per-platform item registration to the
+curated Brain): **COMPLETE** with 8 Codex calls, 1 build and the first
+runtime PASS in about 10 minutes; one PRE_BUILD round fixed recipe
+ingredient counts.
+
 ## Design Acceptance
 
 | Design requirement | Result |
@@ -107,10 +112,6 @@ registry registration signature) and from one runtime startup failure
 
 ## Open
 
-- **26.2 Brain registration knowledge:** the 26.2 run needed three repair
-  rounds on generic item registration; exact Mojang-name registration
-  guidance in the curated Brain should bring it to the one-build result
-  seen on 1.21.11.
 - `ArmorMaterials.TURTLE_SCUTE` / `ARMADILLO_SCUTE` and custom materials stay
   out of scope (POST-ALPHA).
 
