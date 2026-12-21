@@ -10,7 +10,7 @@ from threading import RLock
 from typing import Any, Callable
 
 from pd_agent.bootstrap import RuntimeBundle, build_runtime_bundle
-from pd_agent.brain import FrozenKnowledgePackSource, KnowledgeEnvironment, KnowledgeService, load_frozen_knowledge_pack
+from pd_agent.brain import FabricVerticalAKnowledgeSource, FrozenKnowledgePackSource, KnowledgeEnvironment, KnowledgeService, load_frozen_knowledge_pack
 from pd_agent.config import AppConfig, load_config
 from pd_agent.fabric import FabricNormalOrchestrator, load_platform_registry
 from pd_agent.fabric.registry import foundation_capability_registry
@@ -106,6 +106,9 @@ def build_product_application(
     if knowledge_pack_path is not None:
         pack = load_frozen_knowledge_pack(knowledge_pack_path, expected_pack_id=knowledge_pack_id)
         productive_knowledge = KnowledgeService((FrozenKnowledgePackSource(pack),))
+    if productive_knowledge is None:
+        # Offline curated Vertical A/B/C knowledge: exact per-platform API names and resource formats.
+        productive_knowledge = KnowledgeService((FabricVerticalAKnowledgeSource(),))
     catalog = catalog or ProductCatalog(product_data_root or config.runs_dir.parent / "product-data")
     projects = ProjectService(catalog)
     platform_registry = load_platform_registry(
