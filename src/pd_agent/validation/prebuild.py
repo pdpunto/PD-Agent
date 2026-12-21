@@ -246,6 +246,51 @@ def _vertical_b_candidate(root: Path, path: Any, resource_roots: tuple[Path, ...
     return relative, resolver.resolve_relative(relative)
 
 
+_JAVA_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def _vertical_c_violations(root: Path, spec: Mapping[str, Any], resource_roots: tuple[Path, ...] = ()) -> list[ValidationViolation]:
+    """Validate that the item source declares the expected equipment semantics."""
+    # Imported lazily: pd_agent.fabric imports this validation package.
+    from pd_agent.fabric.equipment import EQUIPMENT_API_PROFILES
+
+    family = spec.get("family")
+    profile = EQUIPMENT_API_PROFILES.get(str(spec.get("api_profile")))
+    variant = spec.get("slot") if family == "armor" else spec.get("subtype")
+    source_path = spec.get("source_path")
+    if family not in {"tool", "weapon", "armor"} or profile is None or not isinstance(variant, str) or not source_path:
+        return [_profile_violation("VERTICAL_C_SPEC_INVALID", "vertical_c_equipment_v1", "Vertical C requires family, variant, api_profile and source_path", observed=dict(spec))]
+    try:
+        info = _vertical_b_candidate(root, source_path, resource_roots)
+        assert info is not None
+        relative, source = info
+    except Exception as exc:
+        return [_profile_violation("VERTICAL_C_PATH_INVALID", str(source_path), f"equipment source path is unsafe: {exc}")]
+    if not source.is_file():
+        return [_profile_violation("VERTICAL_C_SOURCE_MISSING", relative, "equipment item source is missing", observed={"path": relative, "present": False})]
+    code = _JAVA_COMMENTS.sub("", source.read_text(encoding="utf-8"))
+    violations: list[ValidationViolation] = []
+    call = profile.family_call(str(family), variant)
+    if call not in code:
+        violations.append(_profile_violation("VERTICAL_C_EQUIPMENT_CALL_MISSING", relative, f"{family} item must be configured with {profile.settings_class}{call}...)", observed=code[:500], expected=call))
+    material = str(spec.get("material"))
+    constant = profile.armor_material_constant(material) if family == "armor" else profile.tool_material_constant(material)
+    if not re.search(re.escape(constant) + r"\b", code):
+        violations.append(_profile_violation("VERTICAL_C_MATERIAL_MISMATCH", relative, f"{family} item must use the vanilla material {constant}", observed=code[:500], expected=constant))
+    if family == "armor":
+        slot_constant = profile.armor_slot_constant(variant)
+        if not re.search(re.escape(slot_constant) + r"\b", code):
+            violations.append(_profile_violation("VERTICAL_C_SLOT_MISMATCH", relative, f"armor item must use the slot {slot_constant}", observed=code[:500], expected=slot_constant))
+    for other in EQUIPMENT_API_PROFILES.values():
+        if other.api_profile == profile.api_profile:
+            continue
+        foreign = [other.settings_class] + ([f".{other.armor_method}("] if family == "armor" else [])
+        used = [name for name in foreign if name in code]
+        if used:
+            violations.append(_profile_violation("VERTICAL_C_API_PROFILE_MISMATCH", relative, f"source uses {other.api_profile} API names on a {profile.api_profile} platform", observed=used, expected=profile.settings_class))
+    return violations
+
+
 def _namespaced_id(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip()) and value.count(":") == 1 and all(value.split(":"))
 
@@ -509,6 +554,8 @@ class PreBuildWorkspaceValidator:
                     violations.extend(_vertical_a_violations(root, validation["spec"], self.resource_roots))
                 if profile == "vertical_b_resources_v1":
                     violations.extend(_vertical_b_violations(root, validation["spec"], self.resource_roots))
+                if profile == "vertical_c_equipment_v1":
+                    violations.extend(_vertical_c_violations(root, validation["spec"], self.resource_roots))
 
         # A model or recipe path has one deterministic owner; shared lang files
         # intentionally remain valid for multiple item entries.
