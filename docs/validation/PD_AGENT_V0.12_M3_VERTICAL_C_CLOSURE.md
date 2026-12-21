@@ -2,12 +2,12 @@
 
 ## Status
 
-`VERTICAL C - IMPLEMENTED + RUNTIME VALIDATED`
+`VERTICAL C - IMPLEMENTED + RUNTIME VALIDATED + AGENT E2E COMPLETE`
 
 Tools, Weapons and Armor are implemented per
 `docs/rfc/PD_AGENT_V0.12_M3_VERTICAL_C_RFC.md` on both certified platforms.
-One acceptance item remains open: an end-to-end product run where a real model
-writes the source (see "Open").
+A real model wrote the equipment mod end to end through the product app and
+the CompletionGate returned COMPLETE (see "Agent End-to-End Evidence").
 
 ## Lots
 
@@ -58,6 +58,33 @@ Negative case detail (identical on both platforms): `durability` 1561 vs
 declared semantics from the built item without any numeric table outside the
 vanilla material objects.
 
+## Agent End-to-End Evidence (2026-12-21)
+
+Engine: Codex CLI (`PD_AGENT_PROVIDER=codex`, model `gpt-6-luna`) on a
+ChatGPT subscription login, no API key (`src/pd_agent/providers/codex_cli_provider.py`).
+Codex runs read-only in an empty scratch directory and only returns tool
+calls; PD Agent executes every tool, build and validation itself.
+
+Flow: `build_product_application` -> `register_project` -> `create_task`
+(three-family JSON request: ruby, ruby pickaxe, ruby sword, ruby helmet and
+four recipes) -> `execution_service.start`, on a clean copy of
+`tests/fixtures/l11_fabric_fixture` (Fabric 1.21.11), real Gradle build,
+artifact validation and the L11 Minecraft harness.
+
+| Run | Result | Codex calls | Builds | Finding fixed in PD Agent |
+| --- | --- | --- | --- | --- |
+| 1 | FAILED | 7 | 0 | Engine prompt: model confused PD Agent tools with its own sandbox |
+| 2 | FAILED | 12 | 0 | Recipe ingredient format not stated in Brain or PRE_BUILD feedback |
+| 3 | INCOMPLETE | 13 | 4 | Runtime PASS, but a superseded compile failure stayed ACTIVE |
+| 4 | FAILED | 9 | 1 | `search_text` aborted on binary files; Brain lacked equipment imports |
+| 5 | INCOMPLETE | 14 | 4 | Runtime failure on 3 of 11 requirements not resolved by a full PASS |
+| 6 | **COMPLETE** | 14 | 4 | Product app served an empty Brain (no curated knowledge wired) |
+| 7 | **COMPLETE** | 7 | 1 | - (Brain on: first build and first runtime pass) |
+
+Run 7: PRE_BUILD PASS, build 1 PASS, artifact VALID, runtime PASS (item
+registry, recipes loaded and equipment semantics for all three families),
+CompletionGate `complete=true` with no active failure, about 12 minutes.
+
 ## Design Acceptance
 
 | Design requirement | Result |
@@ -74,11 +101,9 @@ vanilla material objects.
 
 ## Open
 
-- **Agent end-to-end run:** a product execution where a real model writes the
-  equipment source from the JSON request, followed by build, artifact,
-  runtime and CompletionGate. It needs a provider API key and a small paid
-  budget, so it requires user authorization.
+- **26.2 agent run:** the agent E2E above ran on 1.21.11; the 26.2 path is
+  covered by the live runtime probes and offline chain, not yet by a Codex run.
 - `ArmorMaterials.TURTLE_SCUTE` / `ARMADILLO_SCUTE` and custom materials stay
   out of scope (POST-ALPHA).
 
-`PD_AGENT_V0.12_M3_VERTICAL_C_IMPLEMENTED_RUNTIME_VALIDATED`
+`PD_AGENT_V0.12_M3_VERTICAL_C_AGENT_E2E_COMPLETE`
