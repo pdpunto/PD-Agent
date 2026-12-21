@@ -58,6 +58,39 @@ _DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
     ("platform_versioning", "platform versioning", KnowledgeType.CONCEPT, "Fabric item and recipe APIs are selected against the exact Minecraft, Loader, API and mappings environment."),
 )
 
+_VERTICAL_C_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
+    ("vertical_c_composition", "tool weapon armor", KnowledgeType.CAPABILITY, "Tool, Weapon and Armor are semantics composed over exactly one registered fabric.item; the item keeps its registration identity."),
+    ("tool_semantics", "tool", KnowledgeType.API, "A Tool is a plain Item configured with the settings helper named after its subtype (pickaxe, axe, shovel, hoe) taking a vanilla ToolMaterial, attack damage and attack speed; the material supplies durability, repair tag, enchantability and mining rules."),
+    ("weapon_semantics", "weapon", KnowledgeType.API, "A sword-like Weapon is a plain Item configured with the sword settings helper taking a vanilla ToolMaterial, attack damage and attack speed; effective damage adds the material attack bonus."),
+    ("armor_semantics", "armor", KnowledgeType.API, "Armor is a plain Item configured with the humanoid armor settings helper taking a vanilla ArmorMaterial and one of HELMET, CHESTPLATE, LEGGINGS or BOOTS; the material and slot supply durability, defense, toughness, equip slot and repair tag."),
+    ("equipment_materials", "equipment materials", KnowledgeType.CONCEPT, "Only vanilla materials are used: tool materials wood, stone, copper, iron, gold, diamond, netherite; armor materials leather, copper, chain, iron, gold, diamond, netherite. Vanilla armor materials need no equipment asset resource."),
+    ("equipment_assets_recipes", "equipment assets and recipes", KnowledgeType.PATTERN, "Equipment items reuse the standalone item model, language entry and texture strategy, and ordinary crafting recipes whose output is the equipment item."),
+    ("equipment_platform_api", "equipment platform api", KnowledgeType.CONCEPT, "Equipment source must use the exact API names of the resolved platform profile."),
+)
+_VERTICAL_C_KEYS = frozenset(item[0] for item in _VERTICAL_C_DOMAINS)
+_VERTICAL_B_KEYS = frozenset(item[0] for item in _DOMAINS[8:])
+_ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS)
+
+
+def _equipment_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
+    """Exact per-platform equipment API names from the single Fabric table."""
+    # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
+    from pd_agent.fabric.equipment import EQUIPMENT_API_PROFILES
+
+    profile = EQUIPMENT_API_PROFILES["yarn_1_21_11" if environment.mappings_namespace == "yarn" else "mojang_26_2"]
+    return {
+        "api_profile": profile.api_profile,
+        "settings_class": profile.settings_class,
+        "tool_call": f"new {profile.settings_class}().pickaxe({profile.tool_material_constant('iron')}, 1.0F, -2.8F)",
+        "weapon_call": f"new {profile.settings_class}().sword({profile.tool_material_constant('iron')}, 3.0F, -2.4F)",
+        "armor_call": (
+            f"new {profile.settings_class}().{profile.armor_method}("
+            f"{profile.armor_material_constant('iron')}, {profile.armor_slot_constant('helmet')})"
+        ),
+        "chain_armor_material": profile.armor_material_constant("chain"),
+        "armor_slot_class": profile.armor_slot_class,
+    }
+
 
 @dataclass(slots=True)
 class FabricVerticalAKnowledgeSource:
@@ -70,7 +103,7 @@ class FabricVerticalAKnowledgeSource:
     artifact_checksum: str = field(init=False)
 
     def __post_init__(self) -> None:
-        self.artifact_checksum = hashlib.sha256(canonical_json(_DOMAINS).encode("utf-8")).hexdigest()
+        self.artifact_checksum = hashlib.sha256(canonical_json(_ALL_DOMAINS).encode("utf-8")).hexdigest()
 
     @property
     def version_sensitive(self) -> bool:
@@ -87,7 +120,7 @@ class FabricVerticalAKnowledgeSource:
             return self._result(need, KnowledgeRetrievalStatus.UNSUPPORTED_NEED, "unsupported Vertical A need type")
         if self.compatibility(need.environment) is not CompatibilityStatus.COMPATIBLE:
             return self._result(need, KnowledgeRetrievalStatus.VERSION_MISMATCH, "Vertical A environment is incompatible")
-        domain = next((item for item in _DOMAINS if item[0] == need.query.casefold()), None)
+        domain = next((item for item in _ALL_DOMAINS if item[0] == need.query.casefold()), None)
         if domain is None:
             return self._result(need, KnowledgeRetrievalStatus.NO_COMPATIBLE_KNOWLEDGE, "no bounded Fabric domain matched")
         key, subject, kind, summary = domain
@@ -100,6 +133,8 @@ class FabricVerticalAKnowledgeSource:
             "mappings_namespace": need.environment.mappings_namespace,
             "version_sensitive": True,
         }
+        if key in {"tool_semantics", "weapon_semantics", "armor_semantics", "equipment_platform_api"}:
+            content["api"] = _equipment_api(need.environment)
         provenance = KnowledgeProvenance(
             source_id=self.source_id,
             source_kind=self.source_kind,
@@ -119,7 +154,7 @@ class FabricVerticalAKnowledgeSource:
             provenance=provenance,
             metadata={
                 "record_identity": hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest(),
-                "capability": "vertical_b" if key in {item[0] for item in _DOMAINS[8:]} else "vertical_a",
+                "capability": "vertical_c" if key in _VERTICAL_C_KEYS else "vertical_b" if key in _VERTICAL_B_KEYS else "vertical_a",
             },
             version_sensitive=True,
         )

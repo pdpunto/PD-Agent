@@ -80,6 +80,17 @@ _VERTICAL_B_DOMAINS: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
     ("platform_versioning", KnowledgeType.CONCEPT, ("version", "platform", "fabric")),
 )
 
+_VERTICAL_C_DOMAINS: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
+    ("vertical_c_composition", KnowledgeType.CAPABILITY, ("tool", "weapon", "armor", "composition")),
+    ("item_registration", KnowledgeType.API, ("item", "registry", "register")),
+    ("tool_semantics", KnowledgeType.API, ("tool", "pickaxe", "axe", "shovel", "hoe", "mining")),
+    ("weapon_semantics", KnowledgeType.API, ("weapon", "sword", "attack damage", "attack speed")),
+    ("armor_semantics", KnowledgeType.API, ("armor", "helmet", "chestplate", "leggings", "boots")),
+    ("equipment_materials", KnowledgeType.CONCEPT, ("material", "repair", "durability")),
+    ("equipment_assets_recipes", KnowledgeType.PATTERN, ("item model", "texture", "lang", "recipe")),
+    ("equipment_platform_api", KnowledgeType.CONCEPT, ("version", "platform", "mappings")),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class PreCodeKnowledgeNeedDeriver:
@@ -106,6 +117,8 @@ class PreCodeKnowledgeNeedDeriver:
                          *[str(value) for value in metadata.values() if isinstance(value, str)])).casefold()
         if self._is_vertical_a(text):
             return self._derive_vertical_a(environment)
+        if self._is_vertical_c(text):
+            return self._derive_vertical_c(environment)
         if self._is_vertical_b(text):
             return self._derive_vertical_b(environment)
         capabilities = [capability for capability, aliases in _CAPABILITIES
@@ -152,6 +165,25 @@ class PreCodeKnowledgeNeedDeriver:
             and bool(re.search(r"recipe|receta|crafting|craftable", text))
             and bool(re.search(r"asset|assets|resource|recursos|blockstate|model", text))
         )
+
+    @staticmethod
+    def _is_vertical_c(text: str) -> bool:
+        return bool(re.search(r"fabric\.(?:tool|weapon|armor)\b|\"equipment\"\s*:", text))
+
+    @staticmethod
+    def _derive_vertical_c(environment: KnowledgeEnvironment) -> PreCodeDerivation:
+        needs = tuple(
+            KnowledgeNeed(
+                id=f"pre-code:vertical-c:{domain}",
+                type=need_type,
+                query=domain,
+                environment=environment,
+                hints=(domain, *hints),
+                version_sensitive=True,
+            )
+            for domain, need_type, hints in _VERTICAL_C_DOMAINS
+        )
+        return PreCodeDerivation(needs, tuple(f"Vertical C knowledge domain: {domain}" for domain, _, _ in _VERTICAL_C_DOMAINS))
 
     @staticmethod
     def _is_vertical_b(text: str) -> bool:
