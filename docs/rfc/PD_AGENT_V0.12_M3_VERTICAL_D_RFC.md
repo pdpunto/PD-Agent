@@ -92,12 +92,22 @@ example an own-task drop item).
      "drops": [{"kind": "capability", "declaration_key": "ruby",
                 "min": 0, "max": 2}],
      "spawn_egg": true,
-     "natural_spawn": {"biomes": "overworld", "weight": 20,
+     "tint": "#C0182A",
+     "natural_spawn": {"dimension": "overworld", "weight": 20,
                        "min_group": 1, "max_group": 3}}
   ],
   "recipes": []
 }
 ```
+
+Resolver rules (D2): `spawn_egg: true` registers `<entity_id>_spawn_egg`
+(a string picks the id); drops with `kind: capability` resolve the item
+declaration key to `<ns>:<item_id>`, others take a namespaced `item_id`;
+`biomes` is accepted as an alias of `dimension`; `tint` derives the entity
+texture from the base vanilla texture (or `texture_source`) and, when there is
+a spawn egg, also the egg texture from `minecraft:item/<base>_spawn_egg`.
+Without `tint` the entity and the egg reuse the vanilla textures. Entities
+need the Fabric API in the project (`VERTICAL_D_FABRIC_API_MISSING`).
 
 ## 3. Capability
 
@@ -131,8 +141,11 @@ imports, consumed by PRE_BUILD and the Brain (same pattern as
 - `client_source_path`: client entrypoint class that registers the renderer;
   `fabric.mod.json` gains a `client` entrypoint.
 - `data/<ns>/loot_table/entities/<entity_id>.json` when drops are declared.
-- spawn egg: item model and language entry through the existing item
-  resource rules; `entity.<ns>.<entity_id>` language entry for the entity.
+- spawn egg: `assets/<ns>/models/item/<egg>.json`,
+  `assets/<ns>/items/<egg>.json` and the `item.<ns>.<egg>` language entry;
+  `entity.<ns>.<entity_id>` language entry for the entity.
+- tinted textures (`textures/entity/<id>.png`, `textures/item/<egg>.png`) are
+  written by PD Agent before the agent runs (lot T), not by the agent.
 
 ## 6. PRE_BUILD (`vertical_d_entity_v1`)
 

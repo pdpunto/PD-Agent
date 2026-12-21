@@ -316,7 +316,7 @@ ARMOR_DEFINITION = _equipment_definition("armor", {
 _ENTITY_SPEC_PARAMETERS = (
     "namespace", "entity_id", "base", "attributes", "drops", "spawn_egg_item_id", "natural_spawn",
     "source_path", "client_source_path", "loot_table_path", "api_profile",
-    "texture_source", "tint", "texture_reference", "texture_path",
+    "texture_strategy", "texture_source", "tint", "texture_reference", "texture_path", "spawn_egg_texture",
 )
 ENTITY_DEFINITION = _definition(
     "fabric.entity",
@@ -333,10 +333,12 @@ ENTITY_DEFINITION = _definition(
         "source_path": {"type": "string"},
         "client_source_path": {"type": "string"},
         "loot_table_path": {"type": "string", "required": False},
+        "texture_strategy": {"type": "string", "enum": ("DERIVE",), "required": False},
         "texture_source": {"type": "string", "required": False},
         "tint": {"type": "string", "required": False},
         "texture_reference": {"type": "string", "required": False},
         "texture_path": {"type": "string", "required": False},
+        "spawn_egg_texture": {"type": "object", "required": False},
         "mutation_paths": {"type": "array"},
     },
     requirements=(

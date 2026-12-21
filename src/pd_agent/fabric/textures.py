@@ -282,14 +282,16 @@ def derived_texture_specs(contract: Any) -> tuple[Mapping[str, Any], ...]:
     """Validation specs that ask PD Agent to derive a tinted texture."""
     specs = []
     for validation in getattr(contract, "validation_requirements", ()):
-        spec = validation.spec
-        if (
-            str(spec.get("texture_strategy", "")).upper() == "DERIVE"
-            and isinstance(spec.get("tint"), str)
-            and isinstance(spec.get("texture_source"), str)
-            and isinstance(spec.get("texture_path"), str)
-        ):
-            specs.append(spec)
+        # Nested objects carry secondary textures, e.g. a tinted spawn egg next to its entity.
+        nested = [value for value in validation.spec.values() if isinstance(value, Mapping)]
+        for spec in (validation.spec, *nested):
+            if (
+                str(spec.get("texture_strategy", "")).upper() == "DERIVE"
+                and isinstance(spec.get("tint"), str)
+                and isinstance(spec.get("texture_source"), str)
+                and isinstance(spec.get("texture_path"), str)
+            ):
+                specs.append(spec)
     unique = {spec["texture_path"]: spec for spec in specs}
     return tuple(unique[path] for path in sorted(unique))
 
