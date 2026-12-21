@@ -85,6 +85,12 @@ Run 7: PRE_BUILD PASS, build 1 PASS, artifact VALID, runtime PASS (item
 registry, recipes loaded and equipment semantics for all three families),
 CompletionGate `complete=true` with no active failure, about 12 minutes.
 
+Run 8 (Fabric 26.2, Mojang names, Java 25, clean bootstrap project, 26.2
+harness): **COMPLETE** with 12 Codex calls and 4 builds in about 18 minutes.
+The model repaired from compile feedback (`ResourceLocation` -> `Identifier`,
+registry registration signature) and from one runtime startup failure
+(`Item id not set`) before the final runtime PASS.
+
 ## Design Acceptance
 
 | Design requirement | Result |
@@ -101,8 +107,10 @@ CompletionGate `complete=true` with no active failure, about 12 minutes.
 
 ## Open
 
-- **26.2 agent run:** the agent E2E above ran on 1.21.11; the 26.2 path is
-  covered by the live runtime probes and offline chain, not yet by a Codex run.
+- **26.2 Brain registration knowledge:** the 26.2 run needed three repair
+  rounds on generic item registration; exact Mojang-name registration
+  guidance in the curated Brain should bring it to the one-build result
+  seen on 1.21.11.
 - `ArmorMaterials.TURTLE_SCUTE` / `ARMADILLO_SCUTE` and custom materials stay
   out of scope (POST-ALPHA).
 
