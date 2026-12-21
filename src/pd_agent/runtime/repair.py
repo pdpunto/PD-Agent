@@ -129,7 +129,9 @@ class FailureReconciler:
             return False
         if identity.artifact_identity != artifact.artifact_identity or identity.validation_revision != validation_revision:
             return False
-        if tuple(requirement_ids) != tuple(failure.requirement_ids) or tuple(identity.requirement_ids) != tuple(requirement_ids):
+        # A passing runtime that covers every requirement of the failure resolves it,
+        # also when that pass covers more requirements than failed.
+        if not set(failure.requirement_ids) <= set(requirement_ids) or tuple(identity.requirement_ids) != tuple(requirement_ids):
             return False
         return self._resolve(run_state, failure, identity.result_refs)
 

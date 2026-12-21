@@ -195,3 +195,27 @@ def test_repair_cycle_limit_is_enforced_and_context_is_bounded(tmp_path: Path) -
     assert second.status is RepairStatus.BLOCKED
     assert seen[0].failure_code == "BUILD_ERROR"
     assert not hasattr(seen[0], "raw_logs")
+
+
+def test_full_runtime_pass_resolves_a_failure_on_a_subset_of_its_requirements() -> None:
+    state = _state()
+    failure = _failure(category="RUNTIME", requirements=("r1",))
+    artifact = _artifact()
+    outcome = _runtime(artifact)
+    covering = replace(outcome, runtime_identity=replace(outcome.runtime_identity, requirement_ids=("r1", "r2")))
+
+    assert FailureReconciler().reconcile_runtime(
+        state, failure, runtime=covering, artifact=artifact, requirement_ids=("r1", "r2"), validation_revision="v1"
+    )
+
+
+def test_runtime_pass_missing_one_failed_requirement_does_not_resolve() -> None:
+    state = _state()
+    failure = _failure(category="RUNTIME", requirements=("r1", "r3"))
+    artifact = _artifact()
+    outcome = _runtime(artifact)
+    partial = replace(outcome, runtime_identity=replace(outcome.runtime_identity, requirement_ids=("r1", "r2")))
+
+    assert not FailureReconciler().reconcile_runtime(
+        state, failure, runtime=partial, artifact=artifact, requirement_ids=("r1", "r2"), validation_revision="v1"
+    )
