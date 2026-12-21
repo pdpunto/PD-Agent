@@ -1,0 +1,163 @@
+# PD Agent v0.12 / M3 - Vertical D RFC and Implementation Plan
+
+## Status
+
+`RFC + IMP - VERTICAL D (basic mobs / entities)`
+
+Single document: research evidence, specification and implementation plan.
+Scope comes from `docs/roadmap/PD_AGENT_ROADMAP_TO_ALPHA.md` ("Mobs /
+entities": basic custom entities and mobs, health/damage/speed attributes,
+drops, spawning, basic AI reusing vanilla behavior) and from the M3 design
+order (Vertical D after Tools/Weapons/Armor).
+
+## 1. Research Evidence
+
+All facts below were read with `javap` (JDK 25.0.4) from the mapped jars
+already used for Vertical C (`tests/fixtures/l11_minecraft_harness` Yarn
+1.21.11+build.6 merged jar; `tests/fixtures/fabric_26_2_minecraft_harness`
+26.2 merged jar) and from the Fabric API module jars in the certified Gradle
+caches (1.21.11: object-builder 21.1.40, rendering 16.2.10, biome 17.1.1;
+26.2: object-builder 24.1.0, rendering 25.3.2, biome 18.0.6).
+
+| Fact | 1.21.11 (Yarn) | 26.2 (Mojang names) |
+| --- | --- | --- |
+| Entity type builder | `EntityType.Builder.create(EntityFactory, SpawnGroup)` | `EntityType.Builder.of(EntityFactory, MobCategory)` |
+| Size / tracking | `dimensions(float,float)`, `maxTrackingRange(int)` | `sized(float,float)`, `clientTrackingRange(int)` |
+| Build | `build(RegistryKey<EntityType<?>>)` | `build(ResourceKey<EntityType<?>>)` |
+| Base constructors | `ZombieEntity`, `SpiderEntity`, `PigEntity`, `CowEntity` all `(EntityType<? extends Base>, World)` | `Zombie`, `Spider`, `Pig`, `Cow` all `(EntityType<? extends Base>, Level)` |
+| Base attributes | `ZombieEntity.createZombieAttributes()`, `SpiderEntity.createSpiderAttributes()`, `PigEntity.createPigAttributes()` | `Zombie/Spider/Pig.createAttributes()` |
+| Attribute ids | `EntityAttributes.MAX_HEALTH`, `MOVEMENT_SPEED`, `ATTACK_DAMAGE`, `ARMOR` (`RegistryEntry`) | `Attributes.MAX_HEALTH`, `MOVEMENT_SPEED`, `ATTACK_DAMAGE`, `ARMOR` (`Holder`) |
+| Default attributes (Fabric API) | `FabricDefaultAttributeRegistry.register(type, builder)` | same class and signature shape |
+| Renderer (Fabric API, client) | `EntityRendererRegistry.register(type, EntityRendererFactory<E>)` | same, with `EntityRendererProvider<E>` |
+| Reusable renderers | `ZombieEntityRenderer`, `SpiderEntityRenderer<T extends SpiderEntity>`, `PigEntityRenderer`, `CowEntityRenderer` (ctor `(Context)`) | `ZombieRenderer`, `SpiderRenderer<T extends Spider>`, `PigRenderer`, `CowRenderer` |
+| Spawn egg | `new SpawnEggItem(new Item.Settings().spawnEgg(type))` | `new SpawnEggItem(new Item.Properties().spawnEgg(type))` |
+| Loot table key | `EntityType#getLootTableKey()` | `EntityType#getDefaultLootTable()` |
+| Server-side creation | `EntityType#create(World, SpawnReason)` | `EntityType#create(Level, EntitySpawnReason)` |
+| Natural spawning (Fabric API) | `BiomeModifications.addSpawn(Predicate<BiomeSelectionContext>, SpawnGroup, EntityType, weight, min, max)` | same with `MobCategory` |
+
+Consequences:
+
+1. `EntityRendererRegistry.register(EntityType<? extends E>, factory<E>)`
+   accepts a subclass type with the vanilla renderer of its base. A custom
+   mob that extends a vanilla base therefore renders with the vanilla model
+   and texture, with no model code or model asset.
+2. Attributes, renderer and natural spawning need Fabric API. PD Agent's
+   product bootstrap already depends on Fabric API on both platforms
+   (`bootstrap.py`, `platform_profiles.json`). The legacy
+   `tests/fixtures/l11_fabric_fixture` does not, so Vertical D fails closed
+   on projects without a Fabric API dependency.
+3. Default attributes, loot table key, spawn egg link and spawned instance
+   are all observable from a dedicated server. Rendering is not.
+
+## 2. Request Shape
+
+Vertical D extends the existing JSON request with an optional top-level
+`entities` list. Items and recipes are unchanged and may be combined (for
+example an own-task drop item).
+
+```json
+{
+  "items": [{"declaration_key": "ruby", "item_id": "ruby"}],
+  "entities": [
+    {"declaration_key": "ruby-zombie", "entity_id": "ruby_zombie",
+     "base": "zombie",
+     "attributes": {"max_health": 30.0, "movement_speed": 0.25,
+                    "attack_damage": 4.0, "armor": 2.0},
+     "drops": [{"kind": "capability", "declaration_key": "ruby",
+                "min": 0, "max": 2}],
+     "spawn_egg": true,
+     "natural_spawn": {"biomes": "overworld", "weight": 20,
+                       "min_group": 1, "max_group": 3}}
+  ],
+  "recipes": []
+}
+```
+
+## 3. Capabilities
+
+| Capability | Parameters | Prerequisite |
+| --- | --- | --- |
+| `fabric.entity` | `entity_id`, `base` in {`zombie`, `spider`, `pig`, `cow`}, `attributes` (closed keys, bounded values), `source_path`, `client_source_path`, `api_profile` | none |
+| `fabric.entity_drops` | loot entries: vanilla item id or own-task item reference, `min`/`max` in [0, 64] | `fabric.entity` (+ referenced `fabric.item`) |
+| `fabric.spawn_egg` | `item_id` (default `<entity_id>_spawn_egg`) | `fabric.entity`; registers one item |
+| `fabric.natural_spawn` | `biomes` in {`overworld`, `nether`, `end`}, `weight` [1, 100], group [1, 8] | `fabric.entity` |
+
+Spawn group follows the base (zombie, spider: monster; pig, cow:
+creature). `attack_damage` is accepted only for hostile bases.
+Attribute bounds: `max_health` [1, 1024], `movement_speed` [0, 1],
+`attack_damage` [0, 64], `armor` [0, 30]. Omitted attributes keep the vanilla
+base value.
+
+## 4. Platform Profile
+
+One `EntityApiProfile` per platform in `fabric/entities.py`, the single table
+for builder, base class, renderer, attribute and spawn-group names plus exact
+imports, consumed by PRE_BUILD and the Brain (same pattern as
+`EquipmentApiProfile`).
+
+## 5. Mutations
+
+- `source_path`: entity class + registration (main source set).
+- `client_source_path`: client entrypoint class that registers the renderer;
+  `fabric.mod.json` gains a `client` entrypoint.
+- `data/<ns>/loot_table/entities/<entity_id>.json` when drops are declared.
+- spawn egg: item model and language entry through the existing item
+  resource rules; `entity.<ns>.<entity_id>` language entry for the entity.
+
+## 6. PRE_BUILD (`vertical_d_entity_v1`)
+
+- Fabric API dependency present in the build script (else
+  `VERTICAL_D_FABRIC_API_MISSING`).
+- Entity source exists, extends the profile base class, builds the type with
+  the profile builder and registers it under `<ns>:<entity_id>`.
+- `FabricDefaultAttributeRegistry.register` present; each declared attribute
+  constant present.
+- Client source registers the profile renderer through
+  `EntityRendererRegistry.register`; `fabric.mod.json` lists it as `client`.
+- Loot table JSON valid: `minecraft:entity` type, entries match declared
+  drops (vanilla ids or own-task ids).
+- Spawn egg uses the profile `spawnEgg(` settings call.
+- Natural spawn uses `BiomeModifications.addSpawn` with the declared weight.
+
+## 7. Runtime Observation `ENTITY_SEMANTICS`
+
+One observation per entity, run by both harnesses on a dedicated server:
+
+- type registered under the expected id, spawn group as declared;
+- `create(world, reason)` yields an instance of the vanilla base class;
+- default attributes exist and each declared attribute base value matches
+  (tolerance 1e-4); undeclared ones match the vanilla base;
+- loot table key resolves to a loaded loot table when drops are declared;
+- spawn egg item registered and linked to the type when declared;
+- natural spawn entry present with the declared weight in a sampled biome of
+  the selected dimension when declared.
+
+Failure code `ENTITY_SEMANTICS_MISMATCH` with per-check expected/actual, like
+`ITEM_EQUIPMENT_SEMANTICS`. Rendering is outside runtime evidence and is
+covered by PRE_BUILD only; this limitation is recorded in the closure.
+
+## 8. Brain
+
+New curated domains (bounded by `max_needs = 8`): `vertical_d_composition`,
+`entity_registration`, `entity_attributes`, `entity_rendering`,
+`entity_drops`, `spawn_egg`, `natural_spawn`, `entity_platform_api`. API
+domains carry the platform profile snippets and imports, verified by the live
+probes before closure.
+
+## 9. Lots
+
+| Lot | Content | Closed by |
+| --- | --- | --- |
+| D1 | `fabric/entities.py` profiles + vocabulary; four capabilities in registry/planner | unit tests |
+| D2 | Request resolver: `entities` list -> capabilities, mutations, observations; Fabric API preflight | unit tests |
+| D3 | PRE_BUILD `vertical_d_entity_v1` | unit tests |
+| D4 | Runtime contract + runner + both harness probes `ENTITY_SEMANTICS` | harness compile + unit tests |
+| D5 | Brain domains | unit tests |
+| D6 | Offline chain test (resolver -> PRE_BUILD -> runtime stub -> CompletionGate) | integration test |
+| D7 | Live probes on both platforms with a hand-written mod, then Codex agent E2E on both platforms | live runs + closure |
+
+## 10. Non-goals
+
+Custom models, custom entity textures (Vertical F), custom AI goals
+(Vertical E), projectiles, non-living entities, boss bars, breeding rules,
+entity block interactions and custom spawn restrictions.
