@@ -81,6 +81,37 @@ def validate_recipe_loaded_profile(
         raise ValueError("RECIPE_LOADED parameters must be empty")
 
 
+_EQUIPMENT_PARAMETER_KEYS = frozenset({"family", "subtype", "slot", "material", "attack_damage", "attack_speed"})
+
+
+def validate_item_equipment_semantics_profile(
+    selector: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+) -> None:
+    """Validate the bounded Vertical C Tool/Weapon/Armor semantics profile."""
+
+    # Imported lazily: pd_agent.fabric imports the Minecraft runtime package.
+    from pd_agent.fabric.equipment import validate_equipment_parameters
+
+    if not isinstance(selector, Mapping) or set(selector) != {"kind", "item_id"}:
+        raise ValueError("ITEM_EQUIPMENT_SEMANTICS selector must declare kind and item_id")
+    if selector.get("kind") != "item":
+        raise ValueError("ITEM_EQUIPMENT_SEMANTICS selector kind must be item")
+    item_id = selector.get("item_id")
+    if not isinstance(item_id, str) or not _RECIPE_ID_RE.fullmatch(item_id):
+        raise ValueError("ITEM_EQUIPMENT_SEMANTICS item_id must be a namespaced identifier")
+    if not isinstance(parameters, Mapping):
+        raise ValueError("ITEM_EQUIPMENT_SEMANTICS parameters must be an object")
+    unknown = set(parameters) - _EQUIPMENT_PARAMETER_KEYS
+    if unknown:
+        raise ValueError(f"ITEM_EQUIPMENT_SEMANTICS parameters contain unknown fields: {sorted(unknown)!r}")
+    family = parameters.get("family")
+    expected_keys = {"family", "slot", "material"} if family == "armor" else {"family", "subtype", "material", "attack_damage", "attack_speed"}
+    if set(parameters) != expected_keys:
+        raise ValueError(f"ITEM_EQUIPMENT_SEMANTICS parameters must be exactly {sorted(expected_keys)!r}")
+    validate_equipment_parameters(str(family), parameters)
+
+
 def validate_loot_result_profile(
     selector: Mapping[str, Any],
     parameters: Mapping[str, Any],
@@ -339,6 +370,7 @@ class MinecraftObservationType(StrEnum):
     RECIPE_MATCH = "RECIPE_MATCH"
     RECIPE_LOADED = "RECIPE_LOADED"
     LOOT_RESULT = "LOOT_RESULT"
+    ITEM_EQUIPMENT_SEMANTICS = "ITEM_EQUIPMENT_SEMANTICS"
 
 
 class MinecraftObservationStatus(StrEnum):
@@ -752,6 +784,10 @@ class ObservationRequest:
             validate_recipe_loaded_profile(selector, parameters)
             if self.profile != "recipe_load" or self.expected != {"loaded": True}:
                 raise ValueError("RECIPE_LOADED profile or expected value is invalid")
+        elif self.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS:
+            validate_item_equipment_semantics_profile(selector, parameters)
+            if self.profile != "equipment_semantics" or self.expected != {"semantics_match": True}:
+                raise ValueError("ITEM_EQUIPMENT_SEMANTICS profile or expected value is invalid")
         object.__setattr__(self, "phase", _optional_identity("phase", self.phase))
         metadata = _closed_json(self.metadata, field_name="metadata")
         if not isinstance(metadata, dict):
@@ -810,6 +846,9 @@ def effective_observation_config(
     elif request.observation_type is MinecraftObservationType.RECIPE_LOADED:
         validate_recipe_loaded_profile(request.selector, params)
         params.setdefault("recipe_id", request.selector["recipe_id"])
+    elif request.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS:
+        validate_item_equipment_semantics_profile(request.selector, params)
+        params.setdefault("item_id", request.selector["item_id"])
     return request.observation_type, params
 
 

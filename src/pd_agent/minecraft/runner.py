@@ -39,6 +39,7 @@ from .contracts import (
     validate_inventory_profile,
     validate_tag_membership_profile,
     validate_recipe_match_profile,
+    validate_item_equipment_semantics_profile,
     validate_recipe_loaded_profile,
     validate_loot_result_profile,
     validate_block_item_association_profile,
@@ -262,6 +263,16 @@ def _recipe_match_properties(params: Mapping[str, Any]) -> tuple[str, str, str, 
     )
 
 
+def _item_equipment_semantics_properties(params: Mapping[str, Any]) -> tuple[str, str, str, str, str, str]:
+    item_id = str(params.get("item_id", "")).strip()
+    semantic = {key: value for key, value in params.items() if key != "item_id"}
+    validate_item_equipment_semantics_profile({"kind": "item", "item_id": item_id}, semantic)
+    variant = semantic.get("slot") if semantic["family"] == "armor" else semantic.get("subtype")
+    attack_damage = "" if semantic["family"] == "armor" else repr(float(semantic["attack_damage"]))
+    attack_speed = "" if semantic["family"] == "armor" else repr(float(semantic["attack_speed"]))
+    return (item_id, str(semantic["family"]), str(variant), str(semantic["material"]), attack_damage, attack_speed)
+
+
 def _recipe_loaded_properties(params: Mapping[str, Any]) -> tuple[str]:
     recipe_id = str(params.get("recipe_id", "")).strip()
     validate_recipe_loaded_profile({"kind": "recipe", "recipe_id": recipe_id}, {})
@@ -384,6 +395,8 @@ class MinecraftTestRunner:
             _recipe_match_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.RECIPE_LOADED:
             _recipe_loaded_properties(spec.observation_params)
+        elif spec.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS:
+            _item_equipment_semantics_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.LOOT_RESULT:
             _loot_result_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.BLOCK_ITEM_ASSOCIATION:
@@ -520,6 +533,14 @@ class MinecraftTestRunner:
             *(
                 (("pd.agent.observationRecipeId", _recipe_loaded_properties(spec.observation_params)[0]),)
                 if spec.observation_type is MinecraftObservationType.RECIPE_LOADED
+                else ()
+            ),
+            *(
+                tuple(zip(
+                    ("pd.agent.observationItemId", "pd.agent.observationEquipmentFamily", "pd.agent.observationEquipmentVariant", "pd.agent.observationEquipmentMaterial", "pd.agent.observationAttackDamage", "pd.agent.observationAttackSpeed"),
+                    _item_equipment_semantics_properties(spec.observation_params),
+                ))
+                if spec.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS
                 else ()
             ),
             *(
@@ -814,6 +835,7 @@ class MinecraftTestRunner:
                 MinecraftObservationType.REGISTRY_ENTRY_PRESENT,
                 MinecraftObservationType.BLOCK_ITEM_ASSOCIATION,
                 MinecraftObservationType.RECIPE_LOADED,
+                MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS,
             }:
                 raise MinecraftTestValidationError("unsupported multi-observation request type")
             selector = request.selector
@@ -830,6 +852,9 @@ class MinecraftTestRunner:
                     "item_id": selector["item_id"],
                     "block_id": selector["block_id"],
                 }
+            elif request.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS:
+                validate_item_equipment_semantics_profile(selector, request.parameters)
+                observation_params = {"item_id": selector["item_id"], **request.parameters}
             else:
                 validate_recipe_loaded_profile(selector, {})
                 observation_params = {"recipe_id": selector["recipe_id"]}
@@ -1108,6 +1133,17 @@ class MinecraftTestRunner:
                     )
                 )
                 if result.spec.observation_type is MinecraftObservationType.RECIPE_LOADED
+                else ()
+            ),
+            *(
+                tuple(
+                    f"-P{name}={value}"
+                    for name, value in zip(
+                        ("pd.agent.observationItemId", "pd.agent.observationEquipmentFamily", "pd.agent.observationEquipmentVariant", "pd.agent.observationEquipmentMaterial", "pd.agent.observationAttackDamage", "pd.agent.observationAttackSpeed"),
+                        _item_equipment_semantics_properties(result.spec.observation_params),
+                    )
+                )
+                if result.spec.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS
                 else ()
             ),
             *(
@@ -1570,6 +1606,28 @@ class MinecraftTestRunner:
                     ),),
                     error=(None if functional_test_result == "PASS" else {
                         "code": "RECIPE_LOADED_MISMATCH", "message": reason
+                    }),
+                )
+                metadata["observation_result"] = observation.to_dict()
+            elif str(result_type).upper() == MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS.value:
+                observation = ObservationResult(
+                    observation_id=contract_observation_id,
+                    observation_type=MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS,
+                    status=(
+                        MinecraftObservationStatus.PASS
+                        if functional_test_result == "PASS"
+                        else MinecraftObservationStatus(functional_test_result)
+                    ),
+                    expected={"semantics_match": True},
+                    actual=dict(harness_result.get("observation_actual", {})),
+                    phase="RUNTIME",
+                    evidence_refs=(MinecraftEvidenceReference(
+                        kind=MinecraftEvidenceKind.OBSERVATION,
+                        ref="harness-result.json",
+                        phase="RUNTIME",
+                    ),),
+                    error=(None if functional_test_result == "PASS" else {
+                        "code": str(harness_result.get("error_code") or "EQUIPMENT_SEMANTICS_MISMATCH"), "message": reason
                     }),
                 )
                 metadata["observation_result"] = observation.to_dict()
