@@ -314,7 +314,7 @@ ARMOR_DEFINITION = _equipment_definition("armor", {
 })
 
 _ENTITY_SPEC_PARAMETERS = (
-    "namespace", "entity_id", "base", "attributes", "drops", "spawn_egg_item_id", "natural_spawn",
+    "namespace", "entity_id", "display_name", "base", "attributes", "drops", "spawn_egg_item_id", "natural_spawn",
     "source_path", "client_source_path", "loot_table_path", "api_profile",
     "texture_strategy", "texture_source", "tint", "texture_reference", "texture_path", "spawn_egg_texture",
 )
