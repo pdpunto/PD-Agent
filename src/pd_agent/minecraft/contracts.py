@@ -112,6 +112,51 @@ def validate_item_equipment_semantics_profile(
     validate_equipment_parameters(str(family), parameters)
 
 
+_ENTITY_PARAMETER_KEYS = frozenset({"base", "spawn_group", "attributes", "drops", "spawn_egg_item_id", "natural_spawn"})
+
+
+def validate_entity_semantics_profile(
+    selector: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+) -> None:
+    """Validate the bounded Vertical D basic-mob semantics profile."""
+
+    # Imported lazily: pd_agent.fabric imports the Minecraft runtime package.
+    from pd_agent.fabric.entities import HOSTILE_BASES, validate_entity_parameters
+
+    if not isinstance(selector, Mapping) or set(selector) != {"kind", "entity_id"}:
+        raise ValueError("ENTITY_SEMANTICS selector must declare kind and entity_id")
+    if selector.get("kind") != "entity":
+        raise ValueError("ENTITY_SEMANTICS selector kind must be entity")
+    entity_id = selector.get("entity_id")
+    if not isinstance(entity_id, str) or not _RECIPE_ID_RE.fullmatch(entity_id):
+        raise ValueError("ENTITY_SEMANTICS entity_id must be a namespaced identifier")
+    if not isinstance(parameters, Mapping):
+        raise ValueError("ENTITY_SEMANTICS parameters must be an object")
+    unknown = set(parameters) - _ENTITY_PARAMETER_KEYS
+    if unknown:
+        raise ValueError(f"ENTITY_SEMANTICS parameters contain unknown fields: {sorted(unknown)!r}")
+    missing = {"base", "spawn_group", "attributes", "drops"} - set(parameters)
+    if missing:
+        raise ValueError(f"ENTITY_SEMANTICS parameters are missing: {sorted(missing)!r}")
+    if not isinstance(parameters["drops"], bool):
+        raise ValueError("ENTITY_SEMANTICS drops must be a boolean")
+    expected_group = "MONSTER" if parameters.get("base") in HOSTILE_BASES else "CREATURE"
+    if parameters["spawn_group"] != expected_group:
+        raise ValueError(f"ENTITY_SEMANTICS spawn_group must be {expected_group}")
+    egg = parameters.get("spawn_egg_item_id")
+    if egg is not None and (not isinstance(egg, str) or not _RECIPE_ID_RE.fullmatch(egg)):
+        raise ValueError("ENTITY_SEMANTICS spawn_egg_item_id must be a namespaced identifier")
+    try:
+        validate_entity_parameters({
+            "base": parameters["base"],
+            "attributes": parameters["attributes"],
+            "natural_spawn": parameters.get("natural_spawn"),
+        })
+    except Exception as exc:
+        raise ValueError(f"ENTITY_SEMANTICS {exc}") from None
+
+
 def validate_loot_result_profile(
     selector: Mapping[str, Any],
     parameters: Mapping[str, Any],
@@ -371,6 +416,7 @@ class MinecraftObservationType(StrEnum):
     RECIPE_LOADED = "RECIPE_LOADED"
     LOOT_RESULT = "LOOT_RESULT"
     ITEM_EQUIPMENT_SEMANTICS = "ITEM_EQUIPMENT_SEMANTICS"
+    ENTITY_SEMANTICS = "ENTITY_SEMANTICS"
 
 
 class MinecraftObservationStatus(StrEnum):
@@ -788,6 +834,10 @@ class ObservationRequest:
             validate_item_equipment_semantics_profile(selector, parameters)
             if self.profile != "equipment_semantics" or self.expected != {"semantics_match": True}:
                 raise ValueError("ITEM_EQUIPMENT_SEMANTICS profile or expected value is invalid")
+        elif self.observation_type is MinecraftObservationType.ENTITY_SEMANTICS:
+            validate_entity_semantics_profile(selector, parameters)
+            if self.profile != "entity_semantics" or self.expected != {"semantics_match": True}:
+                raise ValueError("ENTITY_SEMANTICS profile or expected value is invalid")
         object.__setattr__(self, "phase", _optional_identity("phase", self.phase))
         metadata = _closed_json(self.metadata, field_name="metadata")
         if not isinstance(metadata, dict):
@@ -849,6 +899,9 @@ def effective_observation_config(
     elif request.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS:
         validate_item_equipment_semantics_profile(request.selector, params)
         params.setdefault("item_id", request.selector["item_id"])
+    elif request.observation_type is MinecraftObservationType.ENTITY_SEMANTICS:
+        validate_entity_semantics_profile(request.selector, params)
+        params.setdefault("entity_id", request.selector["entity_id"])
     return request.observation_type, params
 
 
