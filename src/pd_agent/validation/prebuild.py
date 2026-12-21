@@ -291,6 +291,176 @@ def _vertical_c_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
     return violations
 
 
+def _vertical_d_read(root: Path, path: Any, resource_roots: tuple[Path, ...]) -> tuple[str, str | None]:
+    """Return (relative path, text or None when missing/unsafe)."""
+    try:
+        info = _vertical_b_candidate(root, path, resource_roots)
+        assert info is not None
+        relative, candidate = info
+    except Exception:
+        return str(path), None
+    if not candidate.is_file():
+        return relative, None
+    try:
+        return relative, candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return relative, None
+
+
+def _vertical_d_json(root: Path, path: Any, resource_roots: tuple[Path, ...]) -> tuple[str, Any, str | None]:
+    """Return (relative path, parsed JSON, error code suffix or None)."""
+    relative, text = _vertical_d_read(root, path, resource_roots)
+    if text is None:
+        return relative, None, "MISSING"
+    try:
+        return relative, json.loads(text), None
+    except json.JSONDecodeError:
+        return relative, None, "INVALID_JSON"
+
+
+def _json_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        return [text for item in value.values() for text in _json_strings(item)]
+    if isinstance(value, (list, tuple)):
+        return [text for item in value for text in _json_strings(item)]
+    return []
+
+
+def _loot_item_names(value: Any) -> set[str]:
+    names: set[str] = set()
+    if isinstance(value, Mapping):
+        if value.get("type") in {"minecraft:item", "item"} and isinstance(value.get("name"), str):
+            names.add(value["name"])
+        for item in value.values():
+            names |= _loot_item_names(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            names |= _loot_item_names(item)
+    return names
+
+
+def _vertical_d_violations(root: Path, spec: Mapping[str, Any], resource_roots: tuple[Path, ...] = ()) -> list[ValidationViolation]:
+    """Validate one basic mob: source, client renderer, entrypoint and resources."""
+    # Imported lazily: pd_agent.fabric imports this validation package.
+    from pd_agent.fabric.entities import ENTITY_API_PROFILES
+
+    profile = ENTITY_API_PROFILES.get(str(spec.get("api_profile")))
+    base = spec.get("base")
+    namespace = str(spec.get("namespace", "")).strip()
+    entity_id = str(spec.get("entity_id", "")).strip()
+    source_path = spec.get("source_path")
+    client_path = spec.get("client_source_path")
+    if profile is None or base not in profile.bases or not namespace or not entity_id or not source_path or not client_path:
+        return [_profile_violation("VERTICAL_D_SPEC_INVALID", "vertical_d_entity_v1", "Vertical D requires base, api_profile, namespace, entity_id and both source paths", observed=dict(spec))]
+    base_api = profile.bases[base]
+    violations: list[ValidationViolation] = []
+
+    build_texts = [
+        (root / name).read_text(encoding="utf-8", errors="replace")
+        for name in ("build.gradle", "build.gradle.kts")
+        if (root / name).is_file()
+    ]
+    if not any("fabric-api" in text or "fabric_api" in text for text in build_texts):
+        violations.append(_profile_violation("VERTICAL_D_FABRIC_API_MISSING", "build.gradle", "custom entities need the Fabric API dependency in the build script", expected="net.fabricmc.fabric-api:fabric-api"))
+
+    relative, text = _vertical_d_read(root, source_path, resource_roots)
+    if text is None:
+        violations.append(_profile_violation("VERTICAL_D_SOURCE_MISSING", relative, "entity source is missing", observed={"path": relative, "present": False}))
+        code = ""
+    else:
+        code = _JAVA_COMMENTS.sub("", text)
+        if not re.search(r"extends\s+" + re.escape(base_api.base_class) + r"\b", code):
+            violations.append(_profile_violation("VERTICAL_D_BASE_MISMATCH", relative, f"entity class must extend the vanilla {base_api.base_class}", observed=code[:500], expected=f"extends {base_api.base_class}"))
+        if profile.builder_call not in code:
+            violations.append(_profile_violation("VERTICAL_D_ENTITY_TYPE_MISSING", relative, f"entity type must be built with {profile.builder_call}...)", observed=code[:500], expected=profile.builder_call))
+        namespaced = f"{namespace}:{entity_id}"
+        if not (namespaced in code or (namespace in code and f'"{entity_id}"' in code)) or "Registry.register" not in code:
+            violations.append(_profile_violation("VERTICAL_D_REGISTRATION_MISSING", relative, "entity source must register the entity type under its namespaced id", observed=code[:500], expected=namespaced))
+        if "FabricDefaultAttributeRegistry.register" not in code or base_api.attributes_call not in code:
+            violations.append(_profile_violation("VERTICAL_D_ATTRIBUTES_MISSING", relative, f"entity attributes must be registered with FabricDefaultAttributeRegistry.register from {base_api.attributes_call}", observed=code[:500], expected=base_api.attributes_call))
+        attributes = spec.get("attributes")
+        for name in attributes if isinstance(attributes, Mapping) else ():
+            constant = profile.attribute_constant(str(name))
+            if not re.search(re.escape(constant) + r"\b", code):
+                violations.append(_profile_violation("VERTICAL_D_ATTRIBUTE_MISSING", relative, f"declared attribute is not set: {constant}", observed=code[:500], expected=constant))
+        egg_id = spec.get("spawn_egg_item_id")
+        if isinstance(egg_id, str) and egg_id and (profile.spawn_egg_call not in code or f'"{egg_id}"' not in code and f"{namespace}:{egg_id}" not in code):
+            violations.append(_profile_violation("VERTICAL_D_SPAWN_EGG_MISSING", relative, f"spawn egg item {egg_id} must be registered with {profile.settings_class}(){profile.spawn_egg_call}type)", observed=code[:500], expected=profile.spawn_egg_call))
+        spawn = spec.get("natural_spawn")
+        if isinstance(spawn, Mapping) and spawn:
+            weight = spawn.get("weight")
+            if "BiomeModifications.addSpawn" not in code or not re.search(r"\b" + re.escape(str(weight)) + r"\b", code):
+                violations.append(_profile_violation("VERTICAL_D_NATURAL_SPAWN_MISSING", relative, f"natural spawn must use BiomeModifications.addSpawn with weight {weight}", observed=code[:500], expected="BiomeModifications.addSpawn"))
+
+    relative_client, client_text = _vertical_d_read(root, client_path, resource_roots)
+    if client_text is None:
+        violations.append(_profile_violation("VERTICAL_D_CLIENT_SOURCE_MISSING", relative_client, "client entrypoint source is missing", observed={"path": relative_client, "present": False}))
+        client_code = ""
+    else:
+        client_code = _JAVA_COMMENTS.sub("", client_text)
+        if not re.search(r"implements\s+[\w.,\s]*\bClientModInitializer\b", client_code):
+            violations.append(_profile_violation("VERTICAL_D_CLIENT_ENTRYPOINT_MISSING", relative_client, "client source must implement ClientModInitializer", observed=client_code[:500], expected="ClientModInitializer"))
+        if profile.renderer_registry_call not in client_code or base_api.renderer_class not in client_code:
+            violations.append(_profile_violation("VERTICAL_D_RENDERER_MISSING", relative_client, f"client must register the vanilla {base_api.renderer_class} with {profile.renderer_registry_call}...)", observed=client_code[:500], expected=base_api.renderer_class))
+        if isinstance(spec.get("tint"), str) and spec.get("tint"):
+            texture_file = f"textures/entity/{entity_id}.png"
+            if profile.texture_method not in client_code or texture_file not in client_code:
+                violations.append(_profile_violation("VERTICAL_D_TEXTURE_NOT_USED", relative_client, f"renderer must override {profile.texture_method} to return {namespace}:{texture_file}", observed=client_code[:500], expected=texture_file))
+
+    foreign = [
+        name for other in ENTITY_API_PROFILES.values() if other.api_profile != profile.api_profile
+        for name in (other.builder_call, other.spawn_group_class, other.attributes_class)
+        if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + (r"\b" if name[-1].isalnum() else ""), code + "\n" + client_code)
+    ]
+    if foreign:
+        violations.append(_profile_violation("VERTICAL_D_API_PROFILE_MISMATCH", relative, f"source uses {', '.join(foreign)} which belong to another platform; use the {profile.api_profile} names", observed=foreign, expected=profile.builder_call))
+
+    client_class = _relative_path(client_path).removeprefix("src/main/java/").removesuffix(".java").replace("/", ".")
+    manifest_relative, manifest, error = _vertical_d_json(root, "src/main/resources/fabric.mod.json", resource_roots)
+    entrypoints = manifest.get("entrypoints") if isinstance(manifest, Mapping) else None
+    client_entries = entrypoints.get("client") if isinstance(entrypoints, Mapping) else None
+    if error or client_class not in _json_strings(client_entries):
+        violations.append(_profile_violation("VERTICAL_D_CLIENT_ENTRYPOINT_MISSING", manifest_relative, f"fabric.mod.json must list {client_class} as a client entrypoint", observed=client_entries, expected=client_class))
+
+    lang_relative, lang, error = _vertical_d_json(root, f"src/main/resources/assets/{namespace}/lang/en_us.json", resource_roots)
+    lang_keys = [f"entity.{namespace}.{entity_id}"]
+    if isinstance(spec.get("spawn_egg_item_id"), str) and spec.get("spawn_egg_item_id"):
+        lang_keys.append(f"item.{namespace}.{spec['spawn_egg_item_id']}")
+    missing_keys = [key for key in lang_keys if not isinstance(lang, Mapping) or key not in lang]
+    if missing_keys:
+        violations.append(_profile_violation("VERTICAL_D_LANG_ENTRY_MISSING", lang_relative, "entity language entries are missing: " + ", ".join(missing_keys), observed=lang if isinstance(lang, Mapping) else None, expected=missing_keys))
+
+    drops = spec.get("drops")
+    if isinstance(drops, list) and drops:
+        loot_path = spec.get("loot_table_path") or f"src/main/resources/data/{namespace}/loot_table/entities/{entity_id}.json"
+        loot_relative, loot, error = _vertical_d_json(root, loot_path, resource_roots)
+        if error:
+            violations.append(_profile_violation(f"VERTICAL_D_LOOT_TABLE_{error}", loot_relative, f"entity loot table is {error.lower().replace('_', ' ')}: {loot_relative}"))
+        elif not isinstance(loot, Mapping) or loot.get("type") != "minecraft:entity" or not isinstance(loot.get("pools"), list):
+            violations.append(_profile_violation("VERTICAL_D_LOOT_TABLE_INVALID", loot_relative, "entity loot table needs type minecraft:entity and a pools list", observed=loot, expected={"type": "minecraft:entity", "pools": "[...]"}))
+        else:
+            expected_items = {str(drop.get("item_id")) for drop in drops if isinstance(drop, Mapping)}
+            missing_items = sorted(expected_items - _loot_item_names(loot))
+            if missing_items:
+                violations.append(_profile_violation("VERTICAL_D_LOOT_TABLE_MISMATCH", loot_relative, "loot table lacks item entries for the declared drops: " + ", ".join(missing_items), observed=sorted(_loot_item_names(loot)), expected=sorted(expected_items)))
+
+    egg = spec.get("spawn_egg_texture")
+    egg_id = spec.get("spawn_egg_item_id")
+    if isinstance(egg, Mapping) and isinstance(egg_id, str) and egg_id:
+        model_relative, model, error = _vertical_d_json(root, egg.get("item_model_path"), resource_roots)
+        reference = egg.get("texture_reference")
+        textures = model.get("textures") if isinstance(model, Mapping) else None
+        if error or not isinstance(textures, Mapping) or reference not in textures.values():
+            violations.append(_profile_violation("VERTICAL_D_SPAWN_EGG_MODEL_INVALID", model_relative, f"spawn egg item model must exist and use the texture {reference}", observed=model, expected={"parent": "minecraft:item/generated", "textures": {"layer0": reference}}))
+        definition_relative, definition, error = _vertical_d_json(root, egg.get("item_definition_path"), resource_roots)
+        model_id = f"{namespace}:item/{egg_id}"
+        if error or model_id not in _json_strings(definition):
+            violations.append(_profile_violation("VERTICAL_D_SPAWN_EGG_DEFINITION_INVALID", definition_relative, f"spawn egg item definition must point to the model {model_id}", observed=definition, expected={"model": {"type": "minecraft:model", "model": model_id}}))
+    return violations
+
+
 def _namespaced_id(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip()) and value.count(":") == 1 and all(value.split(":"))
 
@@ -564,6 +734,8 @@ class PreBuildWorkspaceValidator:
                     violations.extend(_vertical_b_violations(root, validation["spec"], self.resource_roots))
                 if profile == "vertical_c_equipment_v1":
                     violations.extend(_vertical_c_violations(root, validation["spec"], self.resource_roots))
+                if profile == "vertical_d_entity_v1":
+                    violations.extend(_vertical_d_violations(root, validation["spec"], self.resource_roots))
 
         # A model or recipe path has one deterministic owner; shared lang files
         # intentionally remain valid for multiple item entries.
