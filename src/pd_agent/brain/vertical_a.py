@@ -54,7 +54,7 @@ _DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
     ("item_settings", "Item.Settings", KnowledgeType.PATTERN, "Item.Settings carries only bounded, platform-compatible settings for the item declaration."),
     ("item_assets", "item assets", KnowledgeType.PATTERN, "An item model, language entry and bounded texture strategy provide the standalone item resources."),
     ("item_resource", "item resource", KnowledgeType.PATTERN, "Standalone item resources stay under the namespace assets path and use the declared item identifier."),
-    ("recipe_ingredients", "recipe ingredients", KnowledgeType.PATTERN, "Recipe ingredients preserve vanilla registry references and explicit own-task item references."),
+    ("recipe_ingredients", "recipe ingredients", KnowledgeType.PATTERN, "Recipe ingredients preserve vanilla registry references and explicit own-task item references. On both certified platforms each ingredient is a plain namespaced id string such as \"minecraft:stick\" (shapeless: an \"ingredients\" list of strings; shaped: \"key\" values are strings), never an {\"item\": ...} object."),
     ("platform_versioning", "platform versioning", KnowledgeType.CONCEPT, "Fabric item and recipe APIs are selected against the exact Minecraft, Loader, API and mappings environment."),
 )
 

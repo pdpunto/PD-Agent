@@ -414,7 +414,7 @@ def _vertical_b_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
                 actual_ids = [ingredient for ingredient in actual_ingredients if isinstance(ingredient, str)]
                 expected_ids = [item.get("item_id") for item in expected_ingredients if isinstance(item, Mapping)]
                 if expected_ids and sorted(actual_ids) != sorted(expected_ids):
-                    violations.append(_profile_violation("VERTICAL_B_RECIPE_INGREDIENT_MISMATCH", relative, "recipe ingredients do not match resolved vanilla/own-task identities", observed=actual_ids, expected=expected_ids))
+                    violations.append(_profile_violation("VERTICAL_B_RECIPE_INGREDIENT_MISMATCH", relative, "recipe ingredients do not match resolved vanilla/own-task identities; write each ingredient as a plain namespaced id string such as \"minecraft:stick\" (shaped: key values; shapeless: ingredients list), not an {\"item\": ...} object", observed=actual_ids, expected=expected_ids))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, Exception) as exc:
             violations.append(_profile_violation("VERTICAL_B_RECIPE_INVALID", str(recipe_path), f"recipe resource is invalid: {exc}"))
     return violations

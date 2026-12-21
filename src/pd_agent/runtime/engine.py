@@ -20,6 +20,8 @@ from pd_agent.core import (
     BuildAttemptIdentity,
     BuildResult,
     ExecutionLimits,
+    FailureFact,
+    FailureFactStatus,
     ModelProvider,
     PreBuildValidator,
     FunctionalValidator,
@@ -504,6 +506,7 @@ class AgentRuntime:
                     run_state.artifact_result = artifact
                     if artifact.classification == "VALID":
                         self._record_artifact_identity(run_state, project_snapshot, artifact)
+                        self._resolve_build_failures_superseded_by_artifact(run_state)
                     self._emit(
                         run_state.run_id,
                         RunEventType.ARTIFACT_VALIDATED,
@@ -1015,6 +1018,38 @@ class AgentRuntime:
         if any(item.failure_id == failure.failure_id and item.status == failure.status for item in ledger.failures):
             return
         run_state.progress_ledger = replace(ledger, failures=(*ledger.failures, failure))
+
+    _SUPERSEDABLE_BUILD_FAILURE_CATEGORIES = frozenset({"MISSING_SYMBOL", "COMPILATION_ERROR", "SIGNATURE_OR_API_MISMATCH"})
+
+    def _resolve_build_failures_superseded_by_artifact(self, run_state: RunState) -> None:
+        """A later valid artifact for the same contract supersedes earlier compile failures."""
+        ledger = run_state.progress_ledger
+        artifact = run_state.artifact_identity
+        if ledger is None or artifact is None or artifact.contract_identity != ledger.contract_identity:
+            return
+        resolved_ids = {item.failure_id for item in ledger.failures if item.status is FailureFactStatus.RESOLVED}
+        build_ref = run_state.build_identities[-1].result_ref if run_state.build_identities else None
+        refs = tuple(ref for ref in (build_ref, artifact.artifact_identity) if ref)
+        superseded = tuple(
+            FailureFact(
+                failure_id=item.failure_id,
+                status=FailureFactStatus.RESOLVED,
+                requirement_ids=item.requirement_ids,
+                code=item.code,
+                category=item.category,
+                evidence_refs=item.evidence_refs,
+                resolution_evidence_refs=refs,
+            )
+            for item in ledger.failures
+            if item.status is FailureFactStatus.ACTIVE
+            and item.failure_id.startswith("build-failure-")
+            and item.category in self._SUPERSEDABLE_BUILD_FAILURE_CATEGORIES
+            and item.failure_id not in resolved_ids
+        )
+        if superseded and refs:
+            run_state.progress_ledger = replace(ledger, failures=(*ledger.failures, *superseded))
+            for failure in superseded:
+                self._emit(run_state.run_id, RunEventType.FAILURE_RESOLVED, {"failure_id": failure.failure_id, "resolution_evidence_refs": list(refs)})
 
     def _record_artifact_identity(
         self,

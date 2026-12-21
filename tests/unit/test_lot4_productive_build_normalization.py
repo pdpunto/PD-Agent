@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from pd_agent.build import BuildFailureNormalizer
 from pd_agent.core import (
     FabricRequirement,
     FabricTaskContract,
     FabricValidationRequirement,
+    FailureFact,
+    FailureFactStatus,
     RunState,
     RunStatus,
     TaskProgressLedger,
@@ -107,3 +110,51 @@ def test_agent_runtime_success_does_not_normalize(tmp_path: Path) -> None:
     assert result.state.value == "COMPLETED", result.termination_reason
     assert normalizer.calls == 0
     assert result.progress_ledger is None or not result.progress_ledger.failures
+
+
+def _failure(failure_id: str, category: str) -> FailureFact:
+    return FailureFact(
+        failure_id=failure_id,
+        status=FailureFactStatus.ACTIVE,
+        requirement_ids=("requirement:source",),
+        code=f"{category}_CODE",
+        category=category,
+    )
+
+
+def _state_with_failures(root: Path, *, artifact_contract) -> RunState:  # noqa: ANN001
+    contract = _build_contract()
+    state = RunState(
+        project_root=root,
+        state=RunStatus.VALIDATING_ARTIFACT,
+        task_contract=contract,
+        progress_ledger=TaskProgressLedger(
+            contract_identity=contract.identity(),
+            failures=(_failure("build-failure-1", "MISSING_SYMBOL"), _failure("runtime-failure-1", "RUNTIME")),
+        ),
+    )
+    state.build_identities = (SimpleNamespace(result_ref="builds/2"),)
+    state.artifact_identity = SimpleNamespace(artifact_identity="artifact-2", contract_identity=artifact_contract)
+    return state
+
+
+def test_later_valid_artifact_resolves_earlier_compile_failure_only(tmp_path: Path) -> None:
+    root = _runtime_project(tmp_path / "superseded", build_state="pass")
+    runtime, _storage, _snapshot = _runtime(root, ScriptedProvider([]))
+    state = _state_with_failures(root, artifact_contract=_build_contract().identity())
+
+    runtime._resolve_build_failures_superseded_by_artifact(state)
+
+    resolved = [item for item in state.progress_ledger.failures if item.status is FailureFactStatus.RESOLVED]
+    assert [item.failure_id for item in resolved] == ["build-failure-1"]
+    assert resolved[0].resolution_evidence_refs == ("builds/2", "artifact-2")
+
+
+def test_artifact_for_another_contract_resolves_nothing(tmp_path: Path) -> None:
+    root = _runtime_project(tmp_path / "other", build_state="pass")
+    runtime, _storage, _snapshot = _runtime(root, ScriptedProvider([]))
+    state = _state_with_failures(root, artifact_contract=("other", "1", "x"))
+
+    runtime._resolve_build_failures_superseded_by_artifact(state)
+
+    assert all(item.status is FailureFactStatus.ACTIVE for item in state.progress_ledger.failures)

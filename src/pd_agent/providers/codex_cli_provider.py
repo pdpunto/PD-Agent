@@ -43,11 +43,18 @@ RESPONSE_SCHEMA: Mapping[str, Any] = {
 ENGINE_INSTRUCTIONS = """You are the reasoning engine of PD Agent, an autonomous Fabric mod builder.
 You cannot see the project yourself: never run shell commands and never read local files.
 You act only through the PD Agent tools listed below; PD Agent executes them and returns the results.
+Those tools are always available, even though your own sandbox is read-only: you use them by
+returning tool_calls, never by running anything. Never claim that a listed tool is unavailable.
+PD Agent compiles, packages and tests the mod by itself after you change files; there is no
+build tool to call. Its validation feedback tells you exactly what is still missing.
+Work in as few turns as possible: put every file you can already write in the same turn, as
+many tool_calls, and use the exact paths, identifiers and names required by the task contract
+and the validation feedback.
 Answer every turn with one JSON object:
 - "message": short reasoning or final summary for this turn (or null);
 - "tool_calls": the tool calls to execute now, each with "name" and "arguments_json",
   a JSON object string that matches that tool's input schema exactly.
-Return an empty "tool_calls" list only when the task is finished or you cannot continue."""
+Return an empty "tool_calls" list only when the task is finished."""
 
 Runner = Callable[[Sequence[str], str, Path, float], "subprocess.CompletedProcess[str]"]
 
