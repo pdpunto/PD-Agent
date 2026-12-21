@@ -115,6 +115,9 @@ tasks.register<ServerProductionRunTask>("productionServerRun") {
     providers.gradleProperty("pd.agent.observationItemId").orNull?.let {
         jvmArgs.add("-Dpd.agent.observationItemId=$it")
     }
+    for (name in listOf("EquipmentFamily", "EquipmentVariant", "EquipmentMaterial", "AttackDamage", "AttackSpeed")) {
+        providers.gradleProperty("pd.agent.observation$name").orNull?.let { jvmArgs.add("-Dpd.agent.observation$name=$it") }
+    }
     jvmArgs.add("-Dpd.agent.observationRoundTrip=${providers.gradleProperty("pd.agent.observationRoundTrip").orElse("false").get()}")
     providers.gradleProperty("pd.agent.observationBlockEntityId").orNull?.let {
         jvmArgs.add("-Dpd.agent.observationBlockEntityId=$it")

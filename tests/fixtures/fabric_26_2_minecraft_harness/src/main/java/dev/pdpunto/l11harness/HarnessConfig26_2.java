@@ -20,7 +20,8 @@ record HarnessConfig26_2(
         String observationType = required("pd.agent.observationType");
         if (!observationType.equals("REGISTRY_ENTRY_PRESENT")
             && !observationType.equals("BLOCK_ITEM_ASSOCIATION")
-            && !observationType.equals("RECIPE_LOADED")) {
+            && !observationType.equals("RECIPE_LOADED")
+            && !observationType.equals("ITEM_EQUIPMENT_SEMANTICS")) {
             throw new IllegalArgumentException("unsupported 26.2 observation type: " + observationType);
         }
         String registryKind = property("pd.agent.observationRegistryKind");
@@ -35,6 +36,8 @@ record HarnessConfig26_2(
             parseIdentifier(identifier);
         } else if (observationType.equals("RECIPE_LOADED")) {
             parseIdentifier(recipeId);
+        } else if (observationType.equals("ITEM_EQUIPMENT_SEMANTICS")) {
+            parseIdentifier(property("pd.agent.observationItemId"));
         } else {
             parseIdentifier(itemId);
             parseIdentifier(blockId);

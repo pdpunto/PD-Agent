@@ -349,6 +349,25 @@ final class HarnessResult {
         return result;
     }
 
+    static HarnessResult equipmentSemantics(
+        HarnessConfig config,
+        HarnessIdentity identity,
+        JsonElement expected,
+        JsonElement actual,
+        String outcome,
+        String reason
+    ) {
+        HarnessResult result = create(config, identity, config.observationType(), "PASS".equals(outcome), null, null,
+            outcome, false, reason, null, null, null, null, null, null, null, false);
+        result.structuredObservation = new com.google.gson.JsonObject();
+        result.structuredObservation.getAsJsonObject().add("expected", expected);
+        result.structuredObservation.getAsJsonObject().add("actual", actual);
+        if (!"PASS".equals(outcome)) {
+            result.structuredObservation.getAsJsonObject().addProperty("error_code", "EQUIPMENT_SEMANTICS_MISMATCH");
+        }
+        return result;
+    }
+
     static HarnessResult lootResult(
         HarnessConfig config,
         HarnessIdentity identity,
