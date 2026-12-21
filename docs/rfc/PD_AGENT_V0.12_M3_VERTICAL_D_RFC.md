@@ -99,20 +99,24 @@ example an own-task drop item).
 }
 ```
 
-## 3. Capabilities
+## 3. Capability
 
-| Capability | Parameters | Prerequisite |
-| --- | --- | --- |
-| `fabric.entity` | `entity_id`, `base` in {`zombie`, `spider`, `pig`, `cow`}, `attributes` (closed keys, bounded values), `source_path`, `client_source_path`, `api_profile` | none |
-| `fabric.entity_drops` | loot entries: vanilla item id or own-task item reference, `min`/`max` in [0, 64] | `fabric.entity` (+ referenced `fabric.item`) |
-| `fabric.spawn_egg` | `item_id` (default `<entity_id>_spawn_egg`) | `fabric.entity`; registers one item |
-| `fabric.natural_spawn` | `biomes` in {`overworld`, `nether`, `end`}, `weight` [1, 100], group [1, 8] | `fabric.entity` |
+Implementation decision (D1): one capability `fabric.entity` carries the
+whole basic mob instead of four linked capabilities. Drops reference items
+by resolved namespaced id, the same way recipe ingredients do, so no extra
+planner edges are needed.
 
-Spawn group follows the base (zombie, spider: monster; pig, cow:
-creature). `attack_damage` is accepted only for hostile bases.
-Attribute bounds: `max_health` [1, 1024], `movement_speed` [0, 1],
-`attack_damage` [0, 64], `armor` [0, 30]. Omitted attributes keep the vanilla
-base value.
+| Parameter | Vocabulary / bounds |
+| --- | --- |
+| `base` | `zombie`, `spider` (hostile, `MONSTER`), `pig`, `cow` (passive, `CREATURE`) |
+| `attributes` | `max_health` [1, 1024], `movement_speed` [0, 1], `attack_damage` [0, 64] (hostile only), `armor` [0, 30]; omitted keys keep the vanilla base value |
+| `drops` | `item_id` (namespaced, vanilla or own-task), `min`/`max` in [0, 64] |
+| `spawn_egg_item_id` | optional; registers `<id>` as a spawn egg |
+| `natural_spawn` | optional; `dimension` in {`overworld`, `nether`, `end`}, `weight` [1, 100], group [1, 8] |
+| texture | optional `tint` (+ `texture_source`, default the base texture) through lot T |
+
+Validation is `validate_entity_parameters` in `fabric/entities.py`, called
+by the planner. Out-of-vocabulary values fail planning.
 
 ## 4. Platform Profile
 

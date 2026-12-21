@@ -24,6 +24,7 @@ from pd_agent.core.contracts import (
     FabricTaskContract,
     FabricValidationRequirement,
 )
+from .entities import validate_entity_parameters
 from .equipment import equipment_family_for_definition, validate_equipment_parameters
 from .registry import CapabilityRegistry, UnsupportedCapabilityError
 
@@ -174,6 +175,8 @@ def _validate_parameters(candidate: CapabilityCandidate, definition: Any) -> dic
     equipment_family = equipment_family_for_definition(definition.definition_id)
     if equipment_family is not None:
         validate_equipment_parameters(equipment_family, parameters)
+    if definition.definition_id == "fabric.entity":
+        validate_entity_parameters(parameters)
     return parameters
 
 
