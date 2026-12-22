@@ -886,6 +886,7 @@ class ProductFabricTaskContractResolver:
                 "expected": {"semantics_match": True},
                 "requirement_ids": list(entity_requirements),
             })
+        observations.extend(_behavior_observations(plan, requirement_ids_by_instance, target_mod_id, requirement_ids))
         if not observations:
             return contract
         environment = contract.environment_constraints
@@ -1250,6 +1251,46 @@ class ProductExecutionRunner(Protocol):
 
     def run(self, execution: ExecutionRecord, project: ProjectRecord, task: TaskRecord) -> FabricOrchestrationResult:
         ...
+
+
+def _behavior_observations(
+    plan: Any, requirement_ids_by_instance: Mapping[str, Any], namespace: str, requirement_ids: list[str],
+) -> list[dict[str, Any]]:
+    """One BEHAVIOR_SEMANTICS observation per item or block with behaviors or food."""
+    owners: dict[tuple[str, str], dict[str, Any]] = {}
+    for instance in plan.instances:
+        if instance.definition_id not in {"fabric.behavior", "fabric.food"}:
+            continue
+        parameters = instance.parameters
+        if instance.definition_id == "fabric.behavior":
+            if not parameters.get("behaviors"):
+                continue
+            key = (str(parameters["owner"]), str(parameters["owner_id"]))
+        else:
+            key = ("item", str(parameters["item_id"]))
+        entry = owners.setdefault(key, {"behaviors": [], "cooldown_ticks": 0, "food_model": "", "requirements": []})
+        entry["requirements"].extend(requirement_ids_by_instance.get(instance.identity, ()))
+        if instance.definition_id == "fabric.behavior":
+            entry["behaviors"] = [dict(item) for item in parameters["behaviors"]]
+            cooldown = parameters.get("use_cooldown_seconds")
+            if isinstance(cooldown, (int, float)) and not isinstance(cooldown, bool):
+                entry["cooldown_ticks"] = int(round(float(cooldown) * 20))
+        else:
+            entry["food_model"] = str(parameters["model"])
+    observations = []
+    for (owner, owner_id), entry in sorted(owners.items()):
+        requirements = list(dict.fromkeys(entry.pop("requirements")))
+        requirement_ids.extend(requirements)
+        observations.append({
+            "observation_id": f"vertical-g-behavior-semantics-{owner_id}",
+            "observation_type": MinecraftObservationType.BEHAVIOR_SEMANTICS.value,
+            "profile": "behavior_semantics",
+            "selector": {"kind": "behavior", "owner": owner, "owner_id": f"{namespace}:{owner_id}"},
+            "parameters": entry,
+            "expected": {"semantics_match": True},
+            "requirement_ids": requirements,
+        })
+    return observations
 
 
 def _behavior_api_profile(profile: Any) -> str:

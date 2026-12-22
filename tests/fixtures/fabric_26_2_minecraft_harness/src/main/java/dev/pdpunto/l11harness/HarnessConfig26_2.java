@@ -23,7 +23,8 @@ record HarnessConfig26_2(
             && !observationType.equals("RECIPE_LOADED")
             && !observationType.equals("ITEM_EQUIPMENT_SEMANTICS")
             && !observationType.equals("ENTITY_SEMANTICS")
-            && !observationType.equals("MATERIAL_SEMANTICS")) {
+            && !observationType.equals("MATERIAL_SEMANTICS")
+            && !observationType.equals("BEHAVIOR_SEMANTICS")) {
             throw new IllegalArgumentException("unsupported 26.2 observation type: " + observationType);
         }
         String registryKind = property("pd.agent.observationRegistryKind");
@@ -44,6 +45,8 @@ record HarnessConfig26_2(
             parseIdentifier(property("pd.agent.observationEntityId"));
         } else if (observationType.equals("MATERIAL_SEMANTICS")) {
             parseIdentifier(property("pd.agent.observationMaterialId"));
+        } else if (observationType.equals("BEHAVIOR_SEMANTICS")) {
+            parseIdentifier(property("pd.agent.observationBehaviorOwnerId"));
         } else {
             parseIdentifier(itemId);
             parseIdentifier(blockId);

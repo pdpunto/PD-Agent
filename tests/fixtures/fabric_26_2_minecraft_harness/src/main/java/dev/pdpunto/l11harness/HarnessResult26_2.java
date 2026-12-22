@@ -67,7 +67,7 @@ final class HarnessResult26_2 {
         field(json, "server_started", "true"); field(json, "functional_test_result", outcome);
         field(json, "reason", reason); field(json, "shutdown_requested", "true");
         if (config.observationType().equals("ITEM_EQUIPMENT_SEMANTICS") || config.observationType().equals("ENTITY_SEMANTICS")
-                || config.observationType().equals("MATERIAL_SEMANTICS")) {
+                || config.observationType().equals("MATERIAL_SEMANTICS") || config.observationType().equals("BEHAVIOR_SEMANTICS")) {
             field(json, "observation_expected", "{\"semantics_match\":true}");
             field(json, "observation_actual", associationActual == null ? "{\"semantics_match\":false}" : associationActual);
         } else if (config.observationType().equals("RECIPE_LOADED")) {
@@ -83,6 +83,7 @@ final class HarnessResult26_2 {
                 : config.observationType().equals("ITEM_EQUIPMENT_SEMANTICS") ? "EQUIPMENT_SEMANTICS_MISMATCH"
                 : config.observationType().equals("ENTITY_SEMANTICS") ? "ENTITY_SEMANTICS_MISMATCH"
                 : config.observationType().equals("MATERIAL_SEMANTICS") ? "MATERIAL_SEMANTICS_MISMATCH"
+                : config.observationType().equals("BEHAVIOR_SEMANTICS") ? "BEHAVIOR_SEMANTICS_MISMATCH"
                 : config.observationType().equals("BLOCK_ITEM_ASSOCIATION")
                     ? "BLOCK_ITEM_ASSOCIATION_MISMATCH" : "OBSERVATION_FAILED";
             field(json, "error_code", errorCode);

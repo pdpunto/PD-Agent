@@ -65,7 +65,8 @@ tasks.register<ServerProductionRunTask>("productionServerRun") {
     providers.gradleProperty("pd.agent.observationRecipeId").orNull?.let { jvmArgs.add("-Dpd.agent.observationRecipeId=$it") }
     for (name in listOf("ItemId", "EquipmentFamily", "EquipmentVariant", "EquipmentMaterial", "AttackDamage", "AttackSpeed",
             "EntityId", "EntityBase", "EntitySpawnGroup", "EntityAttributes", "EntityDrops", "EntitySpawnEgg", "EntitySpawn",
-            "MaterialId", "MaterialBlocks", "MaterialOreDrops", "MaterialFeatures", "MaterialBiome")) {
+            "MaterialId", "MaterialBlocks", "MaterialOreDrops", "MaterialFeatures", "MaterialBiome",
+            "BehaviorOwner", "BehaviorOwnerId", "Behaviors", "BehaviorCooldown", "BehaviorFood")) {
         providers.gradleProperty("pd.agent.observation$name").orNull?.let { jvmArgs.add("-Dpd.agent.observation$name=$it") }
     }
     providers.gradleProperty("pd.agent.observationAssociationItemId").orNull?.let { jvmArgs.add("-Dpd.agent.observationAssociationItemId=$it") }

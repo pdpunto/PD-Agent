@@ -33,6 +33,8 @@ public final class L262HarnessMod implements DedicatedServerModInitializer {
                     result = EntitySemanticsProbe26_2.observe(config, identity, server);
                 } else if (config.observationType().equals("MATERIAL_SEMANTICS")) {
                     result = MaterialSemanticsProbe26_2.observe(config, identity, server);
+                } else if (config.observationType().equals("BEHAVIOR_SEMANTICS")) {
+                    result = BehaviorSemanticsProbe26_2.observe(config, identity, server);
                 } else {
                     result = association(config, identity);
                 }

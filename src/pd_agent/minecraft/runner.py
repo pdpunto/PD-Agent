@@ -42,6 +42,7 @@ from .contracts import (
     validate_item_equipment_semantics_profile,
     validate_entity_semantics_profile,
     validate_material_semantics_profile,
+    validate_behavior_semantics_profile,
     validate_recipe_loaded_profile,
     validate_loot_result_profile,
     validate_block_item_association_profile,
@@ -292,6 +293,43 @@ def _material_semantics_properties(params: Mapping[str, Any]) -> tuple[str, str,
     )
 
 
+BEHAVIOR_SEMANTICS_PROPERTY_NAMES = (
+    "pd.agent.observationBehaviorOwner", "pd.agent.observationBehaviorOwnerId", "pd.agent.observationBehaviors",
+    "pd.agent.observationBehaviorCooldown", "pd.agent.observationBehaviorFood",
+)
+
+
+def _behavior_value(behavior: Mapping[str, Any]) -> str:
+    for key in ("amount", "seconds", "strength", "blocks"):
+        if behavior.get("action") != "apply_effect" and behavior.get(key) is not None:
+            return f"{float(behavior[key]):g}"
+    return "0"
+
+
+def _behavior_semantics_properties(params: Mapping[str, Any]) -> tuple[str, str, str, str, str]:
+    """Flatten one BEHAVIOR_SEMANTICS request into harness system properties.
+
+    Only [a-z0-9_:./,-] reach the command line (no shell or batch quoting): behaviors are
+    separated by commas, and each one is trigger/action/target/effect/level/ticks/value/chance.
+    """
+    owner = str(params.get("owner", ""))
+    owner_id = str(params.get("owner_id", ""))
+    semantic = {key: value for key, value in params.items() if key not in {"owner", "owner_id"}}
+    validate_behavior_semantics_profile({"kind": "behavior", "owner": owner, "owner_id": owner_id}, semantic)
+    encoded = []
+    for behavior in semantic["behaviors"]:
+        is_effect = behavior["action"] == "apply_effect"
+        encoded.append("/".join((
+            str(behavior["trigger"]), str(behavior["action"]), str(behavior["target"]),
+            str(behavior.get("effect") or "-"),
+            str(int(behavior.get("level", 1)) if is_effect else 0),
+            str(int(behavior.get("seconds", 0)) * 20 if is_effect else 0),
+            _behavior_value(behavior),
+            f"{float(behavior.get('chance', 1.0)):g}",
+        )))
+    return (owner, owner_id, ",".join(encoded) or "-", str(semantic["cooldown_ticks"]), semantic["food_model"] or "-")
+
+
 ENTITY_SEMANTICS_PROPERTY_NAMES = ("pd.agent.observationEntityId", "pd.agent.observationEntityBase", "pd.agent.observationEntitySpawnGroup", "pd.agent.observationEntityAttributes", "pd.agent.observationEntityDrops", "pd.agent.observationEntitySpawnEgg", "pd.agent.observationEntitySpawn")
 
 
@@ -445,6 +483,8 @@ class MinecraftTestRunner:
             _entity_semantics_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.MATERIAL_SEMANTICS:
             _material_semantics_properties(spec.observation_params)
+        elif spec.observation_type is MinecraftObservationType.BEHAVIOR_SEMANTICS:
+            _behavior_semantics_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.LOOT_RESULT:
             _loot_result_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.BLOCK_ITEM_ASSOCIATION:
@@ -599,6 +639,11 @@ class MinecraftTestRunner:
             *(
                 tuple(zip(MATERIAL_SEMANTICS_PROPERTY_NAMES, _material_semantics_properties(spec.observation_params)))
                 if spec.observation_type is MinecraftObservationType.MATERIAL_SEMANTICS
+                else ()
+            ),
+            *(
+                tuple(zip(BEHAVIOR_SEMANTICS_PROPERTY_NAMES, _behavior_semantics_properties(spec.observation_params)))
+                if spec.observation_type is MinecraftObservationType.BEHAVIOR_SEMANTICS
                 else ()
             ),
             *(
@@ -896,6 +941,7 @@ class MinecraftTestRunner:
                 MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS,
                 MinecraftObservationType.ENTITY_SEMANTICS,
                 MinecraftObservationType.MATERIAL_SEMANTICS,
+                MinecraftObservationType.BEHAVIOR_SEMANTICS,
             }:
                 raise MinecraftTestValidationError("unsupported multi-observation request type")
             selector = request.selector
@@ -921,6 +967,9 @@ class MinecraftTestRunner:
             elif request.observation_type is MinecraftObservationType.MATERIAL_SEMANTICS:
                 validate_material_semantics_profile(selector, request.parameters)
                 observation_params = {"material_id": selector["material_id"], **request.parameters}
+            elif request.observation_type is MinecraftObservationType.BEHAVIOR_SEMANTICS:
+                validate_behavior_semantics_profile(selector, request.parameters)
+                observation_params = {"owner": selector["owner"], "owner_id": selector["owner_id"], **request.parameters}
             else:
                 validate_recipe_loaded_profile(selector, {})
                 observation_params = {"recipe_id": selector["recipe_id"]}
@@ -1226,6 +1275,14 @@ class MinecraftTestRunner:
                     for name, value in zip(MATERIAL_SEMANTICS_PROPERTY_NAMES, _material_semantics_properties(result.spec.observation_params))
                 )
                 if result.spec.observation_type is MinecraftObservationType.MATERIAL_SEMANTICS
+                else ()
+            ),
+            *(
+                tuple(
+                    f"-P{name}={value}"
+                    for name, value in zip(BEHAVIOR_SEMANTICS_PROPERTY_NAMES, _behavior_semantics_properties(result.spec.observation_params))
+                )
+                if result.spec.observation_type is MinecraftObservationType.BEHAVIOR_SEMANTICS
                 else ()
             ),
             *(
@@ -1732,6 +1789,28 @@ class MinecraftTestRunner:
                     ),),
                     error=(None if functional_test_result == "PASS" else {
                         "code": str(harness_result.get("error_code") or "ENTITY_SEMANTICS_MISMATCH"), "message": reason
+                    }),
+                )
+                metadata["observation_result"] = observation.to_dict()
+            elif str(result_type).upper() == MinecraftObservationType.BEHAVIOR_SEMANTICS.value:
+                observation = ObservationResult(
+                    observation_id=contract_observation_id,
+                    observation_type=MinecraftObservationType.BEHAVIOR_SEMANTICS,
+                    status=(
+                        MinecraftObservationStatus.PASS
+                        if functional_test_result == "PASS"
+                        else MinecraftObservationStatus(functional_test_result)
+                    ),
+                    expected={"semantics_match": True},
+                    actual=dict(harness_result.get("observation_actual", {})),
+                    phase="RUNTIME",
+                    evidence_refs=(MinecraftEvidenceReference(
+                        kind=MinecraftEvidenceKind.OBSERVATION,
+                        ref="harness-result.json",
+                        phase="RUNTIME",
+                    ),),
+                    error=(None if functional_test_result == "PASS" else {
+                        "code": str(harness_result.get("error_code") or "BEHAVIOR_SEMANTICS_MISMATCH"), "message": reason
                     }),
                 )
                 metadata["observation_result"] = observation.to_dict()

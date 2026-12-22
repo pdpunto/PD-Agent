@@ -117,7 +117,8 @@ tasks.register<ServerProductionRunTask>("productionServerRun") {
     }
     for (name in listOf("EquipmentFamily", "EquipmentVariant", "EquipmentMaterial", "AttackDamage", "AttackSpeed",
             "EntityId", "EntityBase", "EntitySpawnGroup", "EntityAttributes", "EntityDrops", "EntitySpawnEgg", "EntitySpawn",
-            "MaterialId", "MaterialBlocks", "MaterialOreDrops", "MaterialFeatures", "MaterialBiome")) {
+            "MaterialId", "MaterialBlocks", "MaterialOreDrops", "MaterialFeatures", "MaterialBiome",
+            "BehaviorOwner", "BehaviorOwnerId", "Behaviors", "BehaviorCooldown", "BehaviorFood")) {
         providers.gradleProperty("pd.agent.observation$name").orNull?.let { jvmArgs.add("-Dpd.agent.observation$name=$it") }
     }
     jvmArgs.add("-Dpd.agent.observationRoundTrip=${providers.gradleProperty("pd.agent.observationRoundTrip").orElse("false").get()}")

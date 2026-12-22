@@ -419,7 +419,7 @@ public ItemStack finishUsing(ItemStack stack, World world, LivingEntity user) {
     ("block", "on_step"): """@Override
 public void onSteppedOn(World world, BlockPos pos, BlockState state, Entity entity) {
     // Once a second while an entity stands on the block.
-    if (world instanceof ServerWorld server && entity instanceof LivingEntity living && server.getTime() % 20 == 0) {
+    if (world instanceof ServerWorld server && entity instanceof LivingEntity living && living.age % 20 == 0) {
         <BODY>
     }
     super.onSteppedOn(world, pos, state, entity);
@@ -479,7 +479,7 @@ public ItemStack finishUsingItem(ItemStack stack, Level world, LivingEntity user
     ("block", "on_step"): """@Override
 public void stepOn(Level world, BlockPos pos, BlockState state, Entity entity) {
     // Once a second while an entity stands on the block.
-    if (world instanceof ServerLevel server && entity instanceof LivingEntity living && server.getGameTime() % 20 == 0) {
+    if (world instanceof ServerLevel server && entity instanceof LivingEntity living && living.tickCount % 20 == 0) {
         <BODY>
     }
     super.stepOn(world, pos, state, entity);

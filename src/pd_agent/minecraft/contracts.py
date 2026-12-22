@@ -199,6 +199,54 @@ def validate_material_semantics_profile(
         raise ValueError("MATERIAL_SEMANTICS sample_biome must be a namespaced identifier")
 
 
+_BEHAVIOR_PARAMETER_KEYS = frozenset({"behaviors", "cooldown_ticks", "food_model"})
+_BEHAVIOR_KEYS = frozenset({"trigger", "action", "target", "effect", "seconds", "level", "amount", "strength", "blocks", "chance"})
+_BEHAVIOR_TRIGGERS = {"item": frozenset({"on_use", "on_hit", "on_eat"}), "block": frozenset({"on_step", "on_use"})}
+_BEHAVIOR_ACTIONS = frozenset({"apply_effect", "heal", "damage", "ignite", "lightning", "launch", "teleport_forward"})
+
+
+def validate_behavior_semantics_profile(
+    selector: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+) -> None:
+    """Validate the bounded Vertical G profile: one item or block, its behaviors and its food model."""
+
+    if not isinstance(selector, Mapping) or set(selector) != {"kind", "owner", "owner_id"}:
+        raise ValueError("BEHAVIOR_SEMANTICS selector must declare kind, owner and owner_id")
+    if selector.get("kind") != "behavior" or selector.get("owner") not in _BEHAVIOR_TRIGGERS:
+        raise ValueError("BEHAVIOR_SEMANTICS selector kind must be behavior and owner item or block")
+    if not isinstance(selector.get("owner_id"), str) or not _RECIPE_ID_RE.fullmatch(selector["owner_id"]):
+        raise ValueError("BEHAVIOR_SEMANTICS owner_id must be a namespaced identifier")
+    if not isinstance(parameters, Mapping) or set(parameters) != _BEHAVIOR_PARAMETER_KEYS:
+        raise ValueError(f"BEHAVIOR_SEMANTICS parameters must be exactly {sorted(_BEHAVIOR_PARAMETER_KEYS)!r}")
+    behaviors = parameters["behaviors"]
+    if not isinstance(behaviors, list):
+        raise ValueError("BEHAVIOR_SEMANTICS behaviors must be a list")
+    for behavior in behaviors:
+        if (
+            not isinstance(behavior, Mapping) or not set(behavior) <= _BEHAVIOR_KEYS
+            or behavior.get("trigger") not in _BEHAVIOR_TRIGGERS[selector["owner"]]
+            or behavior.get("action") not in _BEHAVIOR_ACTIONS
+            or behavior.get("target") not in {"self", "target"}
+        ):
+            raise ValueError("BEHAVIOR_SEMANTICS behavior must use the bounded trigger, action and target vocabulary")
+        for key in ("seconds", "level", "amount", "strength", "blocks", "chance"):
+            value = behavior.get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+                raise ValueError(f"BEHAVIOR_SEMANTICS {key} must be a non-negative number")
+        effect = behavior.get("effect")
+        if effect is not None and (not isinstance(effect, str) or not _RECIPE_ID_RE.fullmatch(effect)):
+            raise ValueError("BEHAVIOR_SEMANTICS effect must be a namespaced identifier")
+    cooldown = parameters["cooldown_ticks"]
+    if isinstance(cooldown, bool) or not isinstance(cooldown, int) or cooldown < 0:
+        raise ValueError("BEHAVIOR_SEMANTICS cooldown_ticks must be a non-negative integer")
+    food = parameters["food_model"]
+    if not isinstance(food, str) or (food and not _RECIPE_ID_RE.fullmatch(food)):
+        raise ValueError("BEHAVIOR_SEMANTICS food_model must be empty or a namespaced identifier")
+    if not behaviors and not food:
+        raise ValueError("BEHAVIOR_SEMANTICS needs behaviors or a food model")
+
+
 def validate_loot_result_profile(
     selector: Mapping[str, Any],
     parameters: Mapping[str, Any],
@@ -460,6 +508,7 @@ class MinecraftObservationType(StrEnum):
     ITEM_EQUIPMENT_SEMANTICS = "ITEM_EQUIPMENT_SEMANTICS"
     ENTITY_SEMANTICS = "ENTITY_SEMANTICS"
     MATERIAL_SEMANTICS = "MATERIAL_SEMANTICS"
+    BEHAVIOR_SEMANTICS = "BEHAVIOR_SEMANTICS"
 
 
 class MinecraftObservationStatus(StrEnum):
@@ -885,6 +934,10 @@ class ObservationRequest:
             validate_material_semantics_profile(selector, parameters)
             if self.profile != "material_semantics" or self.expected != {"semantics_match": True}:
                 raise ValueError("MATERIAL_SEMANTICS profile or expected value is invalid")
+        elif self.observation_type is MinecraftObservationType.BEHAVIOR_SEMANTICS:
+            validate_behavior_semantics_profile(selector, parameters)
+            if self.profile != "behavior_semantics" or self.expected != {"semantics_match": True}:
+                raise ValueError("BEHAVIOR_SEMANTICS profile or expected value is invalid")
         object.__setattr__(self, "phase", _optional_identity("phase", self.phase))
         metadata = _closed_json(self.metadata, field_name="metadata")
         if not isinstance(metadata, dict):
@@ -952,6 +1005,10 @@ def effective_observation_config(
     elif request.observation_type is MinecraftObservationType.MATERIAL_SEMANTICS:
         validate_material_semantics_profile(request.selector, params)
         params.setdefault("material_id", request.selector["material_id"])
+    elif request.observation_type is MinecraftObservationType.BEHAVIOR_SEMANTICS:
+        validate_behavior_semantics_profile(request.selector, params)
+        params.setdefault("owner", request.selector["owner"])
+        params.setdefault("owner_id", request.selector["owner_id"])
     return request.observation_type, params
 
 
