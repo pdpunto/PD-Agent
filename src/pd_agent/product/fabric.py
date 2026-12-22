@@ -30,6 +30,7 @@ from pd_agent.fabric.capabilities import (
     DeclarativeCapabilityReference,
     VanillaRecipeIngredient,
 )
+from pd_agent.fabric.creative_tabs import default_creative_tab
 from pd_agent.fabric.entities import entity_api_profile_for_platform
 from pd_agent.fabric.equipment import EQUIPMENT_CAPABILITIES, equipment_api_profile_for_platform
 from pd_agent.fabric.planning import CapabilityPlanner, FabricContractContext, expand_plan_to_contract
@@ -135,6 +136,7 @@ class ProductFabricTaskContractResolver:
             "blockstate": f"src/main/resources/assets/{target_mod_id}/blockstates/{block_id}.json",
             "block_model": f"src/main/resources/assets/{target_mod_id}/models/block/{block_id}.json",
             "item_model": f"src/main/resources/assets/{target_mod_id}/models/item/{item_id}.json",
+            "item_definition": f"src/main/resources/assets/{target_mod_id}/items/{item_id}.json",
             "lang": f"src/main/resources/assets/{target_mod_id}/lang/en_us.json",
             "recipe": f"src/main/resources/data/{target_mod_id}/recipe/{recipe_id}.json",
         }
@@ -184,7 +186,7 @@ class ProductFabricTaskContractResolver:
                 "texture_strategy": request["texture_strategy"],
                 "texture_reference": "minecraft:block/stone",
                 "resource_paths": resource_paths,
-                "mutation_paths": [resource_paths[key] for key in ("blockstate", "block_model", "item_model", "lang")],
+                "mutation_paths": [resource_paths[key] for key in ("blockstate", "block_model", "item_model", "item_definition", "lang")],
             },
         )
         recipe = CapabilityCandidate(
@@ -251,6 +253,8 @@ class ProductFabricTaskContractResolver:
         recipe_ids: set[str] = set()
         item_ids_by_key: dict[str, str] = {}
         candidates: list[CapabilityCandidate] = []
+        # Creative tabs are filled through a Fabric API event.
+        has_fabric_api = bool({"fabric_api", "fabric_api_version"} & set(workspace.detected_versions))
 
         for raw in items:
             key = raw["declaration_key"]
@@ -266,6 +270,7 @@ class ProductFabricTaskContractResolver:
             item_path = f"src/main/java/{target_mod_id}/{_java_class_name(item_id)}Item.java"
             asset_paths = {
                 "item_model": f"src/main/resources/assets/{target_mod_id}/models/item/{item_id}.json",
+                "item_definition": f"src/main/resources/assets/{target_mod_id}/items/{item_id}.json",
                 "lang": f"src/main/resources/assets/{target_mod_id}/lang/en_us.json",
             }
             item_parameters: dict[str, Any] = {
@@ -275,6 +280,9 @@ class ProductFabricTaskContractResolver:
                 "settings": dict(raw.get("settings", {})),
                 "source_path": item_path,
             }
+            if has_fabric_api:
+                equipment_family = raw["equipment"].get("family") if isinstance(raw.get("equipment"), Mapping) else None
+                item_parameters["creative_tab"] = raw.get("creative_tab", default_creative_tab(equipment_family))
             candidates.append(CapabilityCandidate(
                 definition_id="fabric.item",
                 declaration_key=key,
@@ -294,6 +302,7 @@ class ProductFabricTaskContractResolver:
                     raise ProductFabricTaskContractError("duplicate item assets declaration", code="DUPLICATE_DECLARATION_KEY")
                 item_keys.add(asset_key)
                 resource_paths = dict(assets.get("resource_paths", asset_paths))
+                resource_paths.setdefault("item_definition", asset_paths["item_definition"])
                 mutation_paths = list(dict.fromkeys(resource_paths.values()))
                 asset_parameters = {
                     "namespace": target_mod_id,

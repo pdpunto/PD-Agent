@@ -109,6 +109,71 @@ def _resource_paths(spec: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def _item_definition_violations(
+    path: str, definition: Any, namespace: str, item_id: str, code: str
+) -> list[ValidationViolation]:
+    """Minecraft 1.21.4+ draws an item only through assets/<ns>/items/<id>.json."""
+    expected = {"model": {"type": "minecraft:model", "model": f"{namespace}:item/{item_id}"}}
+    model = definition.get("model") if isinstance(definition, Mapping) else None
+    if not isinstance(model, Mapping) or model.get("type") != "minecraft:model" or model.get("model") != f"{namespace}:item/{item_id}":
+        return [_profile_violation(code, path, f"item definition must point at the item model: {json.dumps(expected)}", observed=definition, expected=expected)]
+    return []
+
+
+def _main_java_sources(root: Path) -> list[str]:
+    source_root = root / "src" / "main" / "java"
+    if not source_root.is_dir():
+        return []
+    return [path.read_text(encoding="utf-8", errors="replace") for path in sorted(source_root.rglob("*.java"))]
+
+
+def _has_fabric_api(root: Path) -> bool:
+    return any(
+        "fabric-api" in text or "fabric_api" in text
+        for text in (
+            (root / name).read_text(encoding="utf-8", errors="replace")
+            for name in ("build.gradle", "build.gradle.kts")
+            if (root / name).is_file()
+        )
+    )
+
+
+def _tab_registration_bodies(text: str, constants: tuple[str, ...]) -> list[str]:
+    """The `.register(...)` argument of every creative tab event for the given tab constants."""
+    bodies: list[str] = []
+    pattern = r"(?:modifyEntriesEvent|modifyOutputEvent)\(\s*(?:" + "|".join(re.escape(name) for name in constants) + r")\s*\)\s*\.register\("
+    for match in re.finditer(pattern, text):
+        depth, index = 1, match.end()
+        while index < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[index], 0)
+            index += 1
+        bodies.append(text[match.end():index])
+    return bodies
+
+
+def _creative_tab_violations(root: Path, tab: Any, item_id: str, code: str, location: str) -> list[ValidationViolation]:
+    """The item must be added to its creative tab through the Fabric API event."""
+    # Imported lazily: importing pd_agent.fabric pulls in the build package.
+    from pd_agent.fabric.creative_tabs import CREATIVE_TAB_API, CREATIVE_TAB_CONSTANTS, CREATIVE_TABS, creative_tab_constants
+
+    if tab not in CREATIVE_TABS or not _has_fabric_api(root):
+        return []
+    references = (item_id.upper(), "".join(part.capitalize() for part in item_id.split("_")))
+    bodies = [body for text in _main_java_sources(root) for body in _tab_registration_bodies(text, creative_tab_constants(tab))]
+    if any(reference in body for body in bodies for reference in references):
+        return []
+    examples = {
+        family: str(api["add_to_tab"]).replace("<TAB>", CREATIVE_TAB_CONSTANTS[family][tab]).replace("<ITEM>", item_id.upper())
+        for family, api in CREATIVE_TAB_API.items()
+    }
+    return [_profile_violation(
+        code, location,
+        f"item {item_id} is not added to the {tab} creative tab; during initialization call, on 1.21.11 (Yarn): "
+        f"{examples['yarn']} or on 26.2 (Mojang): {examples['mojang']}",
+        observed={"tab": tab, "registrations_found": len(bodies)}, expected=examples,
+    )]
+
+
 def _vertical_a_violations(root: Path, spec: Mapping[str, Any], resource_roots: tuple[Path, ...] = ()) -> list[ValidationViolation]:
     """Validate the deliberately small Vertical A resource profile."""
     paths = _resource_paths(spec)
@@ -128,6 +193,8 @@ def _vertical_a_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
     violations: list[ValidationViolation] = []
     parsed_files: dict[str, Any] = {}
     resource_keys = ("blockstate", "block_model", "item_model", "lang", "recipe") if asset_spec else ("recipe",)
+    if asset_spec and "item_definition" in paths:
+        resource_keys = (*resource_keys, "item_definition")
     for key in resource_keys:
         path = paths.get(key)
         if not path:
@@ -185,6 +252,9 @@ def _vertical_a_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
         expected_parent = f"{namespace}:block/{block_id}"
         if not isinstance(item_model, Mapping) or not isinstance(parent, str) or parent not in {expected_parent, "minecraft:item/generated"}:
             violations.append(_profile_violation("VERTICAL_A_ITEM_MODEL_INVALID", paths["item_model"], "item model must reference the block model or item/generated", observed=item_model, expected=expected_parent))
+
+    if parsed_files.get("item_definition") is not None:
+        violations.extend(_item_definition_violations(paths["item_definition"], parsed_files["item_definition"], namespace, item_id, "VERTICAL_A_ITEM_DEFINITION_INVALID"))
 
     strategy = str(spec.get("texture_strategy", "REUSE")).upper()
     texture_reference = spec.get("texture_reference")
@@ -431,6 +501,8 @@ def _vertical_d_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
     missing_keys = [key for key in lang_keys if not isinstance(lang, Mapping) or key not in lang]
     if missing_keys:
         violations.append(_profile_violation("VERTICAL_D_LANG_ENTRY_MISSING", lang_relative, "entity language entries are missing: " + ", ".join(missing_keys), observed=lang if isinstance(lang, Mapping) else None, expected=missing_keys))
+    if isinstance(spec.get("spawn_egg_item_id"), str) and spec.get("spawn_egg_item_id"):
+        violations.extend(_creative_tab_violations(root, "spawn_eggs", str(spec["spawn_egg_item_id"]).split(":")[-1], "VERTICAL_D_CREATIVE_TAB_MISSING", str(spec.get("source_path"))))
 
     drops = spec.get("drops")
     if isinstance(drops, list) and drops:
@@ -509,7 +581,10 @@ def _vertical_b_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
         violations.append(_profile_violation("VERTICAL_B_ITEM_MODEL_PATH_MISMATCH", str(model_path), "item model path does not match the namespace and item identity", observed=model_path, expected=expected_model_suffix))
     if not str(lang_path).replace("\\", "/").endswith(expected_lang_suffix):
         violations.append(_profile_violation("VERTICAL_B_LANG_PATH_MISMATCH", str(lang_path), "language path does not match the namespace", observed=lang_path, expected=expected_lang_suffix))
-    for kind, path in (("item_model", model_path), ("lang", lang_path)):
+    resource_kinds = [("item_model", model_path), ("lang", lang_path)]
+    if "item_definition" in paths:
+        resource_kinds.append(("item_definition", paths["item_definition"]))
+    for kind, path in resource_kinds:
         try:
             info = _vertical_b_candidate(root, path, resource_roots)
             assert info is not None
@@ -524,6 +599,11 @@ def _vertical_b_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
             parsed[kind] = json.loads(candidate.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             violations.append(_profile_violation("VERTICAL_B_RESOURCE_INVALID_JSON", relative, f"required standalone item JSON is invalid: {relative}"))
+
+    if parsed.get("item_definition") is not None:
+        violations.extend(_item_definition_violations(paths["item_definition"], parsed["item_definition"], namespace, item_id, "VERTICAL_B_ITEM_DEFINITION_INVALID"))
+    if source_path and spec.get("creative_tab") is not None:
+        violations.extend(_creative_tab_violations(root, spec.get("creative_tab"), item_id, "VERTICAL_B_CREATIVE_TAB_MISSING", str(source_path)))
 
     model = parsed.get("item_model")
     if model is not None:

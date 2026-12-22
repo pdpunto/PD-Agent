@@ -1,0 +1,123 @@
+"""Items must render (items/<id>.json) and appear in a creative tab, found in a manual in-game test."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from pd_agent.product import ProductFabricTaskContractResolver
+from pd_agent.validation import PreBuildWorkspaceValidator
+from tests.unit.test_m3_vertical_c_resolver import resolve_contract, three_family_payload
+from tests.unit.test_product_fabric_execution import _records, _vertical_b_task
+
+
+def _item_specs(contract) -> dict[str, dict]:  # noqa: ANN001
+    return {
+        item.spec["item_id"]: item.spec for item in contract.validation_requirements
+        if item.spec.get("profile") == "vertical_b_resources_v1" and item.spec.get("source_path")
+    }
+
+
+def _asset_specs(contract) -> dict[str, dict]:  # noqa: ANN001
+    return {
+        item.spec["item_id"]: item.spec for item in contract.validation_requirements
+        if item.spec.get("profile") == "vertical_b_resources_v1" and "item_model" in (item.spec.get("resource_paths") or {})
+    }
+
+
+def _write(root: Path, relative: str, content: object) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+
+
+def _codes(root: Path, contract) -> set[str]:  # noqa: ANN001
+    result = PreBuildWorkspaceValidator().validate(root, contract.to_dict())
+    return {violation.code for violation in result.violations}
+
+
+@pytest.mark.parametrize("platform", ["1.21.11", "26.2"])
+def test_every_item_gets_an_item_definition_and_a_vanilla_like_tab(tmp_path: Path, platform: str) -> None:
+    contract = resolve_contract(tmp_path, three_family_payload(), platform=platform)
+
+    tabs = {item_id: spec.get("creative_tab") for item_id, spec in _item_specs(contract).items()}
+    assert tabs == {"ruby": "ingredients", "ruby_pickaxe": "tools", "ruby_sword": "combat", "ruby_helmet": "combat"}
+    for item_id, spec in _asset_specs(contract).items():
+        assert spec["resource_paths"]["item_definition"] == f"src/main/resources/assets/examplemod/items/{item_id}.json"
+    mutations = {item.path for item in contract.mutation_expectations}
+    assert "src/main/resources/assets/examplemod/items/ruby_pickaxe.json" in mutations
+
+
+def test_requested_tab_overrides_the_default(tmp_path: Path) -> None:
+    payload = three_family_payload()
+    payload["items"][0]["creative_tab"] = "combat"
+
+    assert _item_specs(resolve_contract(tmp_path, payload))["ruby"]["creative_tab"] == "combat"
+
+
+def test_projects_without_fabric_api_get_no_tab(tmp_path: Path) -> None:
+    project, _task, snapshot = _records(tmp_path)
+    detected = {key: value for key, value in snapshot.detected_versions.items() if "fabric_api" not in key}
+    snapshot = replace(snapshot, detected_versions=detected)
+
+    contract = ProductFabricTaskContractResolver().resolve(project, _vertical_b_task(project, three_family_payload()), snapshot)
+
+    assert not any(spec.get("creative_tab") for spec in _item_specs(contract).values())
+
+
+def _visible_ruby_project(root: Path, contract, tab_line: str) -> None:  # noqa: ANN001
+    spec = _item_specs(contract)["ruby"]
+    assets = _asset_specs(contract)["ruby"]["resource_paths"]
+    _write(root, "build.gradle", 'dependencies { modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}" }')
+    _write(root, spec["source_path"], (
+        'public static final Item RUBY = Registry.register(Registries.ITEM, Identifier.of("examplemod", "ruby"), new Item(new Item.Settings()));\n'
+        f"{tab_line}\n"
+    ))
+    _write(root, assets["item_model"], {"parent": "minecraft:item/generated", "textures": {"layer0": "minecraft:item/iron_ingot"}})
+    _write(root, assets["item_definition"], {"model": {"type": "minecraft:model", "model": "examplemod:item/ruby"}})
+    _write(root, assets["lang"], {"item.examplemod.ruby": "Ruby"})
+
+
+def _ruby_codes(codes: set[str]) -> set[str]:
+    return {code for code in codes if "CREATIVE_TAB" in code or "ITEM_DEFINITION" in code or code.endswith("RESOURCE_MISSING")}
+
+
+@pytest.mark.parametrize("tab_line", [
+    "ItemGroupEvents.modifyEntriesEvent(ItemGroups.INGREDIENTS).register(entries -> entries.add(RUBY));",
+    "CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.INGREDIENTS).register(output -> {\n    output.accept(RubyItem.RUBY);\n});",
+])
+def test_ruby_in_its_tab_with_a_definition_passes(tmp_path: Path, tab_line: str) -> None:
+    contract = resolve_contract(tmp_path / "resolve", {"items": [three_family_payload()["items"][0]]})
+    root = tmp_path / "project"
+    _visible_ruby_project(root, contract, tab_line)
+
+    assert not _ruby_codes(_codes(root, contract))
+
+
+def test_missing_definition_and_tab_are_reported(tmp_path: Path) -> None:
+    contract = resolve_contract(tmp_path / "resolve", {"items": [three_family_payload()["items"][0]]})
+    root = tmp_path / "project"
+    _visible_ruby_project(root, contract, "ItemGroupEvents.modifyEntriesEvent(ItemGroups.COMBAT).register(entries -> entries.add(RUBY));")
+    (root / _asset_specs(contract)["ruby"]["resource_paths"]["item_definition"]).unlink()
+
+    assert _ruby_codes(_codes(root, contract)) == {"VERTICAL_B_CREATIVE_TAB_MISSING", "VERTICAL_B_RESOURCE_MISSING"}
+
+
+def test_definition_pointing_elsewhere_is_reported(tmp_path: Path) -> None:
+    contract = resolve_contract(tmp_path / "resolve", {"items": [three_family_payload()["items"][0]]})
+    root = tmp_path / "project"
+    _visible_ruby_project(root, contract, "ItemGroupEvents.modifyEntriesEvent(ItemGroups.INGREDIENTS).register(entries -> entries.add(RUBY));")
+    _write(root, _asset_specs(contract)["ruby"]["resource_paths"]["item_definition"], {"model": {"type": "minecraft:model", "model": "minecraft:item/diamond"}})
+
+    assert _ruby_codes(_codes(root, contract)) == {"VERTICAL_B_ITEM_DEFINITION_INVALID"}
+
+
+def test_block_item_gets_an_item_definition(tmp_path: Path) -> None:
+    project, task, snapshot = _records(tmp_path)
+    contract = ProductFabricTaskContractResolver().resolve(project, task, snapshot)
+
+    mutations = {item.path for item in contract.mutation_expectations}
+    assert any(path.endswith(".json") and "/items/" in path for path in mutations)

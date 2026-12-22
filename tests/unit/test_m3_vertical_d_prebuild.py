@@ -21,7 +21,7 @@ public class RubyZombieEntity extends ZombieEntity {
     public static final EntityType<RubyZombieEntity> TYPE = Registry.register(Registries.ENTITY_TYPE,
         Identifier.of("examplemod", "ruby_zombie"),
         EntityType.Builder.create(RubyZombieEntity::new, SpawnGroup.MONSTER).dimensions(0.6f, 1.95f).build(KEY));
-    public static final Item EGG = Registry.register(Registries.ITEM, Identifier.of("examplemod", "ruby_zombie_spawn_egg"),
+    public static final Item RUBY_ZOMBIE_SPAWN_EGG = Registry.register(Registries.ITEM, Identifier.of("examplemod", "ruby_zombie_spawn_egg"),
         new SpawnEggItem(new Item.Settings().spawnEgg(TYPE)));
 
     public RubyZombieEntity(EntityType<? extends ZombieEntity> type, World world) { super(type, world); }
@@ -30,6 +30,7 @@ public class RubyZombieEntity extends ZombieEntity {
         FabricDefaultAttributeRegistry.register(TYPE, ZombieEntity.createZombieAttributes()
             .add(EntityAttributes.MAX_HEALTH, 30.0).add(EntityAttributes.ATTACK_DAMAGE, 4.0));
         BiomeModifications.addSpawn(BiomeSelectors.foundInOverworld(), SpawnGroup.MONSTER, TYPE, 20, 1, 3);
+        ItemGroupEvents.modifyEntriesEvent(ItemGroups.SPAWN_EGGS).register(entries -> entries.add(RUBY_ZOMBIE_SPAWN_EGG));
     }
 }
 """
@@ -57,7 +58,7 @@ public class RubyZombieEntity extends Zombie {
     public static final EntityType<RubyZombieEntity> TYPE = Registry.register(BuiltInRegistries.ENTITY_TYPE,
         Identifier.fromNamespaceAndPath("examplemod", "ruby_zombie"),
         EntityType.Builder.of(RubyZombieEntity::new, MobCategory.MONSTER).sized(0.6f, 1.95f).build(KEY));
-    public static final Item EGG = Registry.register(BuiltInRegistries.ITEM, Identifier.fromNamespaceAndPath("examplemod", "ruby_zombie_spawn_egg"),
+    public static final Item RUBY_ZOMBIE_SPAWN_EGG = Registry.register(BuiltInRegistries.ITEM, Identifier.fromNamespaceAndPath("examplemod", "ruby_zombie_spawn_egg"),
         new SpawnEggItem(new Item.Properties().spawnEgg(TYPE)));
 
     public RubyZombieEntity(EntityType<? extends Zombie> type, Level level) { super(type, level); }
@@ -66,6 +67,7 @@ public class RubyZombieEntity extends Zombie {
         FabricDefaultAttributeRegistry.register(TYPE, Zombie.createAttributes()
             .add(Attributes.MAX_HEALTH, 30.0).add(Attributes.ATTACK_DAMAGE, 4.0));
         BiomeModifications.addSpawn(BiomeSelectors.foundInOverworld(), MobCategory.MONSTER, TYPE, 20, 1, 3);
+        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.SPAWN_EGGS).register(output -> output.accept(RUBY_ZOMBIE_SPAWN_EGG));
     }
 }
 """
@@ -146,6 +148,8 @@ def test_missing_fabric_api_is_reported(tmp_path: Path) -> None:
     (".spawnEgg(TYPE)", "", "VERTICAL_D_SPAWN_EGG_MISSING"),
     ("TYPE, 20, 1, 3", "TYPE, 5, 1, 3", "VERTICAL_D_NATURAL_SPAWN_MISSING"),
     ("SpawnGroup.MONSTER).dimensions", "MobCategory.MONSTER).dimensions", "VERTICAL_D_API_PROFILE_MISMATCH"),
+    ("entries.add(RUBY_ZOMBIE_SPAWN_EGG)", "entries.add(OTHER)", "VERTICAL_D_CREATIVE_TAB_MISSING"),
+    ("ItemGroups.SPAWN_EGGS", "ItemGroups.COMBAT", "VERTICAL_D_CREATIVE_TAB_MISSING"),
 ])
 def test_entity_source_defects_are_reported(tmp_path: Path, old: str, new: str, code: str) -> None:
     root, spec = _project(tmp_path, "1.21.11")

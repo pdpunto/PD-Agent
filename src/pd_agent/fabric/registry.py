@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .capabilities import CapabilityDefinition, CapabilityModelError
+from .creative_tabs import CREATIVE_TABS
 
 
 class DuplicateCapabilityError(CapabilityModelError):
@@ -181,6 +182,7 @@ ITEM_DEFINITION = _definition(
         "item_id": {"type": "string", "format": "identifier"},
         "display_name": {"type": "string", "required": False},
         "settings": {"type": "object", "required": False},
+        "creative_tab": {"type": "string", "enum": CREATIVE_TABS, "required": False},
         "source_path": {"type": "string", "required": False},
         "resource_paths": {"type": "object", "required": False},
     },
@@ -194,6 +196,7 @@ ITEM_DEFINITION = _definition(
             "item_id": {"$parameter": "item_id"},
             "display_name": {"$parameter": "display_name"},
             "settings": {"$parameter": "settings"},
+            "creative_tab": {"$parameter": "creative_tab"},
             "source_path": {"$parameter": "source_path"},
         },
     },),

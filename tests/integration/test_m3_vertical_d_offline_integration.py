@@ -40,8 +40,12 @@ def _materialize_workspace(root: Path, contract) -> None:  # noqa: ANN001
         if item.spec.get("profile") == "vertical_b_resources_v1" and item.spec.get("source_path")
     )
     _write(root, "build.gradle", 'dependencies { modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}" }')
-    _write(root, item["source_path"], 'Registry.register(Registries.ITEM, Identifier.of("examplemod", "ruby"), new Item(new Item.Settings()));')
+    _write(root, item["source_path"], (
+        'Item RUBY = Registry.register(Registries.ITEM, Identifier.of("examplemod", "ruby"), new Item(new Item.Settings()));\n'
+        "ItemGroupEvents.modifyEntriesEvent(ItemGroups.INGREDIENTS).register(entries -> entries.add(RUBY));"
+    ))
     _write(root, "src/main/resources/assets/examplemod/models/item/ruby.json", {"parent": "minecraft:item/generated", "textures": {"layer0": "minecraft:item/iron_ingot"}})
+    _write(root, "src/main/resources/assets/examplemod/items/ruby.json", {"model": {"type": "minecraft:model", "model": "examplemod:item/ruby"}})
     _write(root, entity["source_path"], YARN_ENTITY)
     _write(root, entity["client_source_path"], YARN_CLIENT)
     _write(root, "src/main/resources/fabric.mod.json", {
