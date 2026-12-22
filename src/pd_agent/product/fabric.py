@@ -33,6 +33,12 @@ from pd_agent.fabric.capabilities import (
 from pd_agent.fabric.creative_tabs import default_creative_tab
 from pd_agent.fabric.entities import entity_api_profile_for_platform
 from pd_agent.fabric.material_blocks import material_block_api_profile_for_platform, material_block_role
+from pd_agent.fabric.material_world import (
+    material_model,
+    material_world_api_profile_for_platform,
+    placed_feature_ids,
+    predictable_material_files,
+)
 from pd_agent.fabric.equipment import EQUIPMENT_CAPABILITIES, equipment_api_profile_for_platform
 from pd_agent.fabric.planning import CapabilityPlanner, FabricContractContext, expand_plan_to_contract
 from pd_agent.fabric.registry import foundation_capability_registry
@@ -245,6 +251,12 @@ class ProductFabricTaskContractResolver:
         recipes = tuple(request.get("recipes", ()))
         entities = tuple(request.get("entities", ()))
         blocks = tuple(request.get("blocks", ()))
+        material_data = tuple(request.get("material_data", ()))
+        if material_data and not {"fabric_api", "fabric_api_version"} & set(workspace.detected_versions):
+            raise ProductFabricTaskContractError(
+                "ore world generation needs the Fabric API dependency in the project build",
+                code="VERTICAL_E_FABRIC_API_MISSING",
+            )
         if entities and not {"fabric_api", "fabric_api_version"} & set(workspace.detected_versions):
             raise ProductFabricTaskContractError(
                 "custom entities need the Fabric API dependency in the project build",
@@ -332,6 +344,9 @@ class ProductFabricTaskContractResolver:
                 raw, item_keys, productive_item_ids, profile, target_mod_id, has_fabric_api
             ))
 
+        for raw in material_data:
+            candidates.append(self._material_data_candidate(raw, item_keys, profile, target_mod_id))
+
         entity_ids: set[str] = set()
         for raw in entities:
             candidates.append(self._entity_candidate(
@@ -412,6 +427,8 @@ class ProductFabricTaskContractResolver:
             goal["entities"] = sorted(entities, key=lambda item: item["declaration_key"])
         if blocks:
             goal["blocks"] = sorted(blocks, key=lambda item: item["declaration_key"])
+        if material_data:
+            goal["material_data"] = sorted(material_data, key=lambda item: item["declaration_key"])
         canonical_goal = json.dumps(
             goal,
             ensure_ascii=False,
@@ -433,6 +450,7 @@ class ProductFabricTaskContractResolver:
                     }),
                     *(("fabric.entity",) if entities else ()),
                     *(("fabric.material_block",) if blocks else ()),
+                    *(("fabric.material_data",) if material_data else ()),
                 ),
                 completion_criteria=("source change", "build", "artifact"),
                 knowledge_signals=(),
@@ -497,6 +515,38 @@ class ProductFabricTaskContractResolver:
             references=(DeclarativeCapabilityReference(
                 capability_id="fabric.item", declaration_key=item_key, role="item"
             ),),
+        )
+
+    @staticmethod
+    def _material_data_candidate(
+        raw: Mapping[str, Any], declaration_keys: set[str], profile: Any, target_mod_id: str,
+    ) -> CapabilityCandidate:
+        """World generation and data files a material copies from its vanilla model."""
+        key = raw["declaration_key"]
+        if key in declaration_keys:
+            raise ProductFabricTaskContractError("duplicate material data declaration", code="DUPLICATE_DECLARATION_KEY")
+        declaration_keys.add(key)
+        try:
+            model = material_model(raw["model"])
+            api = material_world_api_profile_for_platform(profile.platform_id)
+            files = predictable_material_files(model, target_mod_id, raw["material_id"])
+        except (CapabilityModelError, ValueError) as exc:
+            raise ProductFabricTaskContractError(str(exc), code="INVALID_MATERIAL_DATA") from exc
+        material_id = raw["material_id"]
+        return CapabilityCandidate(
+            definition_id="fabric.material_data",
+            declaration_key=key,
+            parameters={
+                "namespace": target_mod_id,
+                "material_id": material_id,
+                "model": model.name,
+                "api_profile": api.api_profile,
+                "source_path": f"src/main/java/{target_mod_id}/{_java_class_name(material_id)}WorldGen.java",
+                "biomes": model.biomes,
+                "placed_features": list(placed_feature_ids(model, material_id)),
+                "data_files": [*files["placed_features"], *files["loot_tables"]],
+                "recipe_ids": list(files["recipe_ids"]),
+            },
         )
 
     @staticmethod
@@ -723,6 +773,21 @@ class ProductFabricTaskContractResolver:
                 "expected": {"associated": True},
                 "requirement_ids": block_requirements,
             })
+        for data in sorted(
+            (item for item in plan.instances if item.definition_id == "fabric.material_data"),
+            key=lambda item: (str(item.parameters.get("material_id", "")), item.identity),
+        ):
+            data_requirements = list(requirement_ids_by_instance.get(data.identity, ()))
+            requirement_ids.extend(data_requirements)
+            for recipe_id in data.parameters["recipe_ids"]:
+                observations.append({
+                    "observation_id": f"vertical-e-recipe-loaded-{recipe_id}",
+                    "observation_type": MinecraftObservationType.RECIPE_LOADED.value,
+                    "profile": "recipe_load",
+                    "selector": {"kind": "recipe", "recipe_id": f"{target_mod_id}:{recipe_id}"},
+                    "expected": {"loaded": True},
+                    "requirement_ids": data_requirements,
+                })
         entity_instances = sorted(
             (item for item in plan.instances if item.definition_id == "fabric.entity"),
             key=lambda item: (str(item.parameters.get("entity_id", "")), item.identity),
@@ -877,7 +942,7 @@ class ProductFabricTaskContractResolver:
             value = json.loads(request)
         except (TypeError, ValueError, json.JSONDecodeError):
             return None
-        if not isinstance(value, Mapping) or not {"items", "entities", "blocks"} & set(value):
+        if not isinstance(value, Mapping) or not {"items", "entities", "blocks", "material_data"} & set(value):
             return None
         items = value.get("items", ())
         recipes = value.get("recipes", ())
@@ -885,6 +950,9 @@ class ProductFabricTaskContractResolver:
         blocks = value.get("blocks", ())
         if isinstance(blocks, Mapping):
             blocks = (blocks,)
+        material_data = value.get("material_data", ())
+        if isinstance(material_data, Mapping):
+            material_data = (material_data,)
         if isinstance(items, Mapping):
             items = (items,)
         if isinstance(recipes, Mapping):
@@ -896,7 +964,8 @@ class ProductFabricTaskContractResolver:
             or not isinstance(recipes, (list, tuple))
             or not isinstance(entities, (list, tuple))
             or not isinstance(blocks, (list, tuple))
-            or not (items or entities or blocks)
+            or not isinstance(material_data, (list, tuple))
+            or not (items or entities or blocks or material_data)
         ):
             raise ProductFabricTaskContractError("Vertical B items/recipes must be sequences", code="INVALID_VERTICAL_B_REQUEST")
         normalized_items = []
@@ -919,11 +988,17 @@ class ProductFabricTaskContractResolver:
             if not isinstance(block, Mapping) or not all(isinstance(block.get(key), str) for key in ("declaration_key", "block_id", "vanilla_block")):
                 raise ProductFabricTaskContractError("Vertical E block declaration is invalid", code="INVALID_VERTICAL_E_REQUEST")
             normalized_blocks.append(dict(block))
+        normalized_data = []
+        for data in material_data:
+            if not isinstance(data, Mapping) or not all(isinstance(data.get(key), str) for key in ("declaration_key", "material_id", "model")):
+                raise ProductFabricTaskContractError("Vertical E material data declaration is invalid", code="INVALID_VERTICAL_E_REQUEST")
+            normalized_data.append(dict(data))
         return {
             "items": tuple(normalized_items),
             "recipes": tuple(normalized_recipes),
             "entities": tuple(normalized_entities),
             "blocks": tuple(normalized_blocks),
+            "material_data": tuple(normalized_data),
         }
 
 
@@ -1027,6 +1102,24 @@ class ProductExecutionRunner(Protocol):
         ...
 
 
+def _merge_shared_tags(files: Any, project_root: Path) -> list[Any]:
+    """Tag files are shared by every material of the mod: keep values already there."""
+    from pd_agent.fabric.vanilla_data import VanillaDataFile
+
+    merged = []
+    for item in files:
+        target = Path(project_root) / item.target
+        if "/tags/" in item.target and target.is_file():
+            try:
+                existing = json.loads(target.read_text(encoding="utf-8")).get("values", [])
+            except (OSError, ValueError, AttributeError):
+                existing = []
+            values = list(dict.fromkeys([*existing, *item.content["values"]]))
+            item = VanillaDataFile(item.source, item.target, {"replace": False, "values": values})
+        merged.append(item)
+    return merged
+
+
 def _armor_look_parameters(assets: Mapping[str, Any], namespace: str, item_id: str, slot: str, material: str) -> dict[str, Any]:
     """A tinted armor piece also looks tinted when worn.
 
@@ -1116,7 +1209,25 @@ class FabricProductExecutionRunner:
         snapshot = inspector.inspect(Path(project.workspace_ref))
         contract = contract or self.resolver.resolve(project, task, snapshot)
         self._prepare_derived_textures(contract, snapshot)
+        self._prepare_material_data(contract, snapshot)
         return self.orchestrator.run(contract, snapshot.project_root, run_id=execution.run_id)
+
+    def _vanilla_search_roots(self) -> list[Path]:
+        return [Path(root) for root in (getattr(self.orchestrator, "gradle_user_home", None), Path.home() / ".gradle") if root]
+
+    def _prepare_material_data(self, contract: FabricTaskContract, snapshot: Any) -> None:
+        """Write the data files each material copies from its vanilla model (worldgen, loot, recipes, tags)."""
+        from pd_agent.fabric.textures import find_vanilla_jars
+        from pd_agent.fabric.vanilla_data import materialize_vanilla_data, vanilla_material_data
+
+        specs = [item.spec for item in getattr(contract, "validation_requirements", ()) if item.spec.get("profile") == "vertical_e_data_v1"]
+        if not specs:
+            return
+        platform = getattr(contract, "environment_constraints", None)
+        jars = find_vanilla_jars(str(getattr(platform, "minecraft_version", "") or ""), self._vanilla_search_roots())
+        for spec in specs:
+            files = vanilla_material_data(str(spec["model"]), str(spec["namespace"]), str(spec["material_id"]), jars)
+            materialize_vanilla_data(_merge_shared_tags(files, snapshot.project_root), snapshot.project_root)
 
     def _prepare_derived_textures(self, contract: FabricTaskContract, snapshot: Any) -> None:
         """Write tinted textures the contract asks for; the model cannot produce PNG bytes."""
@@ -1126,7 +1237,7 @@ class FabricProductExecutionRunner:
             return
         platform = getattr(contract, "environment_constraints", None)
         minecraft_version = str(getattr(platform, "minecraft_version", "") or "")
-        roots = [Path(root) for root in (getattr(self.orchestrator, "gradle_user_home", None), Path.home() / ".gradle") if root]
+        roots = self._vanilla_search_roots()
         materialize_derived_textures(
             contract,
             snapshot.project_root,

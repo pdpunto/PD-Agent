@@ -467,6 +467,45 @@ def _vertical_e_block_violations(root: Path, spec: Mapping[str, Any], resource_r
     return violations
 
 
+def _vertical_e_data_violations(root: Path, spec: Mapping[str, Any], resource_roots: tuple[Path, ...] = ()) -> list[ValidationViolation]:
+    """Each placed feature is added to the model's biomes; PD Agent's data files stay in place."""
+    # Imported lazily: pd_agent.fabric imports this validation package.
+    from pd_agent.fabric.material_world import MATERIAL_WORLD_API_PROFILES
+
+    namespace = str(spec.get("namespace") or "")
+    profile = MATERIAL_WORLD_API_PROFILES.get(str(spec.get("api_profile")))
+    features = spec.get("placed_features")
+    biomes = spec.get("biomes")
+    if not namespace or profile is None or not isinstance(features, list) or not features or biomes not in profile.selectors or not spec.get("source_path"):
+        return [_profile_violation("VERTICAL_E_SPEC_INVALID", "vertical_e_data_v1", "Vertical E material data requires namespace, api_profile, biomes, placed_features and source_path", observed=dict(spec))]
+    violations: list[ValidationViolation] = []
+    if not _has_fabric_api(root):
+        violations.append(_profile_violation("VERTICAL_E_FABRIC_API_MISSING", "build.gradle", "ore world generation needs the Fabric API dependency in the build script", expected="net.fabricmc.fabric-api:fabric-api"))
+    snippets = [profile.snippet(namespace, str(feature), str(biomes)) for feature in features]
+    relative, text = _vertical_d_read(root, spec["source_path"], resource_roots)
+    if text is None:
+        violations.append(_profile_violation("VERTICAL_E_WORLDGEN_SOURCE_MISSING", relative, "world generation source is missing; in a static register() called from onInitialize add: " + " ".join(snippets), observed={"path": relative, "present": False}))
+    else:
+        code = _JAVA_COMMENTS.sub("", text)
+        step = "UNDERGROUND_ORES"
+        selector = profile.selectors[str(biomes)]
+        missing = [str(feature) for feature in features if f'"{feature}"' not in code]
+        if "BiomeModifications.addFeature" not in code or step not in code or selector not in code or missing:
+            violations.append(_profile_violation(
+                "VERTICAL_E_WORLDGEN_MISSING", relative,
+                "add every placed feature of the model to its biomes: " + " ".join(snippets),
+                observed={"missing_features": missing}, expected=snippets,
+            ))
+    absent = [str(path) for path in spec.get("data_files") or () if not (root / str(path)).is_file()]
+    if absent:
+        violations.append(_profile_violation(
+            "VERTICAL_E_DATA_MISSING", absent[0],
+            "PD Agent wrote these data files from the vanilla model; restore them and never delete or edit them: " + ", ".join(absent),
+            observed=absent,
+        ))
+    return violations
+
+
 def _vertical_d_read(root: Path, path: Any, resource_roots: tuple[Path, ...]) -> tuple[str, str | None]:
     """Return (relative path, text or None when missing/unsafe)."""
     try:
@@ -924,6 +963,8 @@ class PreBuildWorkspaceValidator:
                     violations.extend(_vertical_d_violations(root, validation["spec"], self.resource_roots))
                 if profile == "vertical_e_block_v1":
                     violations.extend(_vertical_e_block_violations(root, validation["spec"], self.resource_roots))
+                if profile == "vertical_e_data_v1":
+                    violations.extend(_vertical_e_data_violations(root, validation["spec"], self.resource_roots))
 
         # A model or recipe path has one deterministic owner; shared lang files
         # intentionally remain valid for multiple item entries.

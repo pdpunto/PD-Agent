@@ -96,10 +96,10 @@ _VERTICAL_E_DOMAINS: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
     ("vertical_e_composition", KnowledgeType.CAPABILITY, ("material", "ore", "storage block", "composition")),
     ("material_block_registration", KnowledgeType.API, ("block", "registry", "register", "experience")),
     ("material_block_assets", KnowledgeType.PATTERN, ("blockstate", "block model", "item definition", "lang")),
+    ("material_world_generation", KnowledgeType.API, ("ore", "world generation", "biome", "placed feature")),
     ("item_registration", KnowledgeType.API, ("item", "registry", "register", "creative tab")),
     ("item_assets", KnowledgeType.PATTERN, ("item assets", "item model", "texture", "lang")),
     ("recipe_ingredients", KnowledgeType.PATTERN, ("ingredient", "vanilla", "cross-item", "reference")),
-    ("item_settings", KnowledgeType.PATTERN, ("settings", "item settings")),
     ("platform_versioning", KnowledgeType.CONCEPT, ("version", "platform", "fabric")),
 )
 
@@ -148,7 +148,7 @@ class PreCodeKnowledgeNeedDeriver:
             if self._is_vertical_c(text):
                 domains = tuple(
                     ("equipment_platform_api", KnowledgeType.CONCEPT, ("tool", "weapon", "armor", "platform"))
-                    if domain == "item_settings" else (domain, kind, hints)
+                    if domain == "platform_versioning" else (domain, kind, hints)
                     for domain, kind, hints in domains
                 )
             return self._derive_domains(environment, "vertical-e", "Vertical E", domains)
@@ -216,7 +216,7 @@ class PreCodeKnowledgeNeedDeriver:
 
     @staticmethod
     def _is_vertical_e(text: str) -> bool:
-        return bool(re.search(r"fabric\.material_block\b|\"blocks\"\s*:", text))
+        return bool(re.search(r"fabric\.material_(?:block|data)\b|\"(?:blocks|material_data)\"\s*:", text))
 
     @staticmethod
     def _is_vertical_d(text: str) -> bool:

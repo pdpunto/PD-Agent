@@ -315,6 +315,37 @@ MATERIAL_BLOCK_DEFINITION = _definition(
 )
 
 
+MATERIAL_DATA_DEFINITION = _definition(
+    "fabric.material_data",
+    parameter_schema={
+        "namespace": {"type": "string", "format": "identifier"},
+        "material_id": {"type": "string", "format": "identifier"},
+        "model": {"type": "string", "enum": ("diamond", "emerald", "lapis", "iron", "gold", "copper")},
+        "api_profile": {"type": "string", "enum": ("yarn_1_21_11", "mojang_26_2")},
+        "source_path": {"type": "string"},
+        "biomes": {"type": "string", "enum": ("overworld", "mountains")},
+        "placed_features": {"type": "array"},
+        "data_files": {"type": "array"},
+        "recipe_ids": {"type": "array"},
+    },
+    requirements=(
+        {"key": "world-generation", "description": "every placed feature of the model is added to the model's biomes"},
+        {"key": "material-data", "description": "the data files copied from the vanilla model are present"},
+    ),
+    validations=({
+        "key": "build", "kind": "build", "requirement_keys": ("world-generation", "material-data"),
+        "spec": {
+            "profile": "vertical_e_data_v1",
+            **{key: {"$parameter": key} for key in (
+                "namespace", "material_id", "model", "api_profile", "source_path", "biomes",
+                "placed_features", "data_files", "recipe_ids",
+            )},
+        },
+    },),
+    mutation_expectations=({"key": "source", "role": "source", "path_parameter": "source_path"},),
+)
+
+
 def _equipment_definition(family: str, semantic_parameters: dict[str, Any]) -> CapabilityDefinition:
     """Vertical C semantics composed over one authoritative fabric.item."""
     shared_schema = {
@@ -409,7 +440,7 @@ ENTITY_DEFINITION = _definition(
 FOUNDATION_DEFINITIONS = (
     BLOCK_DEFINITION, BLOCK_ITEM_DEFINITION, BLOCK_ASSETS_DEFINITION, RECIPE_DEFINITION,
     ITEM_DEFINITION, ITEM_ASSETS_DEFINITION, TOOL_DEFINITION, WEAPON_DEFINITION, ARMOR_DEFINITION,
-    ENTITY_DEFINITION, MATERIAL_BLOCK_DEFINITION,
+    ENTITY_DEFINITION, MATERIAL_BLOCK_DEFINITION, MATERIAL_DATA_DEFINITION,
 )
 
 
@@ -422,6 +453,7 @@ __all__ = [
     "ARMOR_DEFINITION",
     "ENTITY_DEFINITION",
     "MATERIAL_BLOCK_DEFINITION",
+    "MATERIAL_DATA_DEFINITION",
     "TOOL_DEFINITION",
     "WEAPON_DEFINITION",
     "BLOCK_ASSETS_DEFINITION",

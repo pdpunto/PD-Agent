@@ -81,6 +81,7 @@ _VERTICAL_D_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
 _VERTICAL_E_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
     ("vertical_e_composition", "material blocks", KnowledgeType.CAPABILITY, "A new material copies one vanilla model. Its ore, deepslate ore and storage blocks copy the shallow settings of the vanilla block (hardness, sound, tool requirement) and register a BlockItem with the same id. PD Agent itself writes, before you start, every data file copied from the vanilla model (worldgen features, block loot tables, smelting and storage recipes, mineable and needs-tool tags) and the tinted PNG textures; never write or edit those, only the Java and the block assets."),
     ("material_block_registration", "material block registration", KnowledgeType.API, "Register each block in its contract source class with the snippet of its role: an ore drops the vanilla experience, a storage block is a plain Block. Use the shallow copy of the vanilla settings; the full copy also copies the vanilla loot table and name. Add the BlockItem to the creative_tab of the contract spec."),
+    ("material_world_generation", "material world generation", KnowledgeType.API, "The ore spawns like its vanilla model: PD Agent already wrote the model's configured and placed features under data/<namespace>/worldgen. In the contract world generation class, a static register() called from onInitialize adds every placed feature of the contract spec to the model's biomes with add_feature; the features list and biome selector come from the contract spec."),
     ("material_block_assets", "material block assets", KnowledgeType.PATTERN, "Each block needs blockstates/<id>.json {\"variants\": {\"\": {\"model\": \"<namespace>:block/<id>\"}}}, models/block/<id>.json {\"parent\": \"minecraft:block/cube_all\", \"textures\": {\"all\": \"<texture_reference>\"}}, the item definition items/<id>.json {\"model\": {\"type\": \"minecraft:model\", \"model\": \"<namespace>:block/<id>\"}} and the language entry block.<namespace>.<id>."),
 )
 _VERTICAL_C_KEYS = frozenset(item[0] for item in _VERTICAL_C_DOMAINS)
@@ -218,6 +219,19 @@ def _material_block_api(environment: KnowledgeEnvironment, hints: tuple[str, ...
     }
 
 
+def _material_world_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
+    # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
+    from pd_agent.fabric.material_world import MATERIAL_WORLD_API_PROFILES
+
+    profile = MATERIAL_WORLD_API_PROFILES["yarn_1_21_11" if environment.mappings_namespace == "yarn" else "mojang_26_2"]
+    return {
+        "api_profile": profile.api_profile,
+        "add_feature": profile.add_feature.replace("{SELECTOR}", "<selector>").replace("{namespace}", "<namespace>").replace("{feature}", "<placed_feature>"),
+        "selectors": dict(profile.selectors),
+        "imports": list(profile.imports),
+    }
+
+
 @dataclass(slots=True)
 class FabricVerticalAKnowledgeSource:
     """Serve only generic Vertical A facts for explicitly supported environments."""
@@ -267,6 +281,8 @@ class FabricVerticalAKnowledgeSource:
             content["api"] = _entity_api(need.environment, key, tuple(need.hints))
         if key == "material_block_registration":
             content["api"] = _material_block_api(need.environment, tuple(need.hints))
+        if key == "material_world_generation":
+            content["api"] = _material_world_api(need.environment)
         provenance = KnowledgeProvenance(
             source_id=self.source_id,
             source_kind=self.source_kind,
