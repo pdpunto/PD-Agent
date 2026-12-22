@@ -306,10 +306,126 @@ def plan_food(raw_food: Any, *names: str) -> tuple[dict[str, Any], tuple[str, ..
     return parameters, tuple(decisions)
 
 
+# --- Per-platform source API (verified with javap on both jars) ------------
+
+
+@dataclass(frozen=True, slots=True)
+class BehaviorApiProfile:
+    """Names one certified platform uses for behavior hooks, actions and food."""
+
+    api_profile: str
+    platform_id: str
+    # (owner, trigger) -> overridden method name
+    hooks: Mapping[tuple[str, str], str]
+    effect_class: str
+    effect_instance: str
+    add_effect: str
+    # action -> call that performs it
+    action_calls: Mapping[str, str]
+    cooldown_call: str
+    velocity_flag: str
+    food_class: str
+    consumable_class: str
+    # vanilla food -> its consumable constant; other foods use the default one
+    consumables: Mapping[str, str]
+    # Names that only exist on the other platform's mappings.
+    foreign_names: tuple[str, ...]
+
+    def effect_constant(self, effect: str) -> str:
+        return f"{self.effect_class}.{effect.split(':', 1)[-1].upper()}"
+
+    def food_call(self, model: str) -> str:
+        """The settings call that copies a vanilla food and its consumable."""
+        name = model.split(":", 1)[-1]
+        food = f"{self.food_class}.{name.upper()}"
+        consumable = self.consumables.get(name)
+        if consumable is None:
+            return f".food({food})"
+        return f".food({food}, {self.consumable_class}.{consumable})"
+
+
+BEHAVIOR_API_PROFILES: Mapping[str, BehaviorApiProfile] = {
+    "yarn_1_21_11": BehaviorApiProfile(
+        api_profile="yarn_1_21_11",
+        platform_id="fabric-minecraft-1.21.11",
+        hooks={
+            ("item", "on_use"): "use",
+            ("item", "on_hit"): "postHit",
+            ("item", "on_eat"): "finishUsing",
+            ("block", "on_step"): "onSteppedOn",
+            ("block", "on_use"): "onUse",
+        },
+        effect_class="StatusEffects",
+        effect_instance="StatusEffectInstance",
+        add_effect="addStatusEffect",
+        action_calls={
+            "apply_effect": "addStatusEffect",
+            "heal": "heal",
+            "damage": "damage",
+            "ignite": "setOnFireFor",
+            "lightning": "LIGHTNING_BOLT",
+            "launch": "addVelocity",
+            "teleport_forward": "requestTeleport",
+        },
+        cooldown_call="getItemCooldownManager",
+        velocity_flag="knockedBack",
+        food_class="FoodComponents",
+        consumable_class="ConsumableComponents",
+        consumables={"golden_apple": "GOLDEN_APPLE", "enchanted_golden_apple": "ENCHANTED_GOLDEN_APPLE", "dried_kelp": "DRIED_KELP"},
+        foreign_names=(
+            "MobEffects", "MobEffectInstance", "hurtEnemy", "stepOn", "finishUsingItem", "useWithoutItem",
+            "getCooldowns", "igniteForSeconds", "hurtServer", "Foods", "Consumables",
+        ),
+    ),
+    "mojang_26_2": BehaviorApiProfile(
+        api_profile="mojang_26_2",
+        platform_id="fabric-minecraft-26.2",
+        hooks={
+            ("item", "on_use"): "use",
+            ("item", "on_hit"): "hurtEnemy",
+            ("item", "on_eat"): "finishUsingItem",
+            ("block", "on_step"): "stepOn",
+            ("block", "on_use"): "useWithoutItem",
+        },
+        effect_class="MobEffects",
+        effect_instance="MobEffectInstance",
+        add_effect="addEffect",
+        action_calls={
+            "apply_effect": "addEffect",
+            "heal": "heal",
+            "damage": "hurtServer",
+            "ignite": "igniteForSeconds",
+            "lightning": "LIGHTNING_BOLT",
+            "launch": "push",
+            "teleport_forward": "teleportTo",
+        },
+        cooldown_call="getCooldowns",
+        velocity_flag="hurtMarked",
+        food_class="Foods",
+        consumable_class="Consumables",
+        consumables={"golden_apple": "GOLDEN_APPLE", "enchanted_golden_apple": "ENCHANTED_GOLDEN_APPLE", "dried_kelp": "DRIED_KELP"},
+        foreign_names=(
+            "StatusEffects", "StatusEffectInstance", "postHit", "onSteppedOn", "finishUsing",
+            "getItemCooldownManager", "setOnFireFor", "addStatusEffect", "FoodComponents", "ConsumableComponents",
+        ),
+    ),
+}
+
+
+def behavior_api_profile_for_platform(platform_id: str) -> BehaviorApiProfile:
+    for profile in BEHAVIOR_API_PROFILES.values():
+        if profile.platform_id == platform_id:
+            return profile
+    raise CapabilityModelError(f"no behavior API profile for platform: {platform_id}")
+
+
 __all__ = [
     "ACTIONS",
+    "BEHAVIOR_API_PROFILES",
     "BOUNDS",
+    "BehaviorApiProfile",
     "BehaviorPlan",
+    "behavior_api_profile_for_platform",
     "DEFAULTS",
     "DEFAULT_FOOD",
     "DEFAULT_HIT_CHANCE",

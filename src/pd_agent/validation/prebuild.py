@@ -544,6 +544,126 @@ def _vertical_e_block_violations(root: Path, spec: Mapping[str, Any], resource_r
     if str(spec.get("texture_strategy", "")).upper() == "DERIVE" and isinstance(texture_path, str):
         if not (root / texture_path).is_file():
             violations.append(_profile_violation("VERTICAL_E_TEXTURE_MISSING", texture_path, "the derived block texture PD Agent writes is missing"))
+    data_files = spec.get("data_files")
+    if isinstance(data_files, list):
+        for path in data_files:
+            if not (root / str(path)).is_file():
+                violations.append(_profile_violation("VERTICAL_E_DATA_MISSING", str(path), "a data file PD Agent writes for this block is missing; do not delete or move it"))
+    return violations
+
+
+def _mentions(code: str, name: str) -> bool:
+    return re.search(rf"\b{re.escape(name)}\b", code) is not None
+
+
+def _foreign_name_violations(code: str, relative: str, profile: Any) -> list[ValidationViolation]:
+    found = [name for name in profile.foreign_names if _mentions(code, name)]
+    if not found:
+        return []
+    return [_profile_violation(
+        "VERTICAL_G_WRONG_MAPPINGS", relative,
+        f"{', '.join(found)} belong to the other Minecraft mappings; this project uses {profile.api_profile}",
+        observed=found,
+    )]
+
+
+def _vertical_g_behavior_violations(root: Path, spec: Mapping[str, Any], resource_roots: tuple[Path, ...] = ()) -> list[ValidationViolation]:
+    """Each declared behavior has its hook override and the call that performs it."""
+    # Imported lazily: pd_agent.fabric imports this validation package.
+    from pd_agent.fabric.behaviors import BEHAVIOR_API_PROFILES
+
+    profile = BEHAVIOR_API_PROFILES.get(str(spec.get("api_profile")))
+    owner = spec.get("owner")
+    behaviors = spec.get("behaviors")
+    source_path = spec.get("source_path")
+    if profile is None or owner not in {"item", "block"} or not isinstance(behaviors, (list, tuple)) or not source_path:
+        return [_profile_violation("VERTICAL_G_SPEC_INVALID", "vertical_g_behavior_v1", "Vertical G requires owner, behaviors, api_profile and source_path", observed=dict(spec))]
+    if not behaviors:
+        return []
+    relative, text = _vertical_d_read(root, source_path, resource_roots)
+    class_name = Path(str(source_path)).stem
+    base = "Item" if owner == "item" else "Block"
+    if text is None:
+        return [_profile_violation("VERTICAL_G_SOURCE_MISSING", relative, f"create {class_name} extending the vanilla {base} class with the behavior hooks", observed={"path": relative, "present": False})]
+    code = _JAVA_COMMENTS.sub("", text)
+    violations: list[ValidationViolation] = []
+    for trigger in dict.fromkeys(str(item.get("trigger")) for item in behaviors if isinstance(item, Mapping)):
+        hook = profile.hooks.get((str(owner), trigger))
+        if hook is None:
+            continue
+        if not re.search(rf"(?:public|protected)\s+[\w.<>\[\]]+\s+{hook}\s*\(", code):
+            violations.append(_profile_violation(
+                "VERTICAL_G_HOOK_MISSING", relative,
+                f"override {hook}(...) of the vanilla {base} class in {class_name} for {trigger}",
+                observed={"trigger": trigger}, expected=hook,
+            ))
+        elif trigger == "on_eat" and not re.search(rf"\bsuper\s*\.\s*{hook}\s*\(", code):
+            violations.append(_profile_violation(
+                "VERTICAL_G_HOOK_MISSING", relative,
+                f"{hook}(...) must return super.{hook}(...) so the food is still eaten",
+                observed={"trigger": trigger}, expected=f"super.{hook}(",
+            ))
+    for item in behaviors:
+        if not isinstance(item, Mapping):
+            continue
+        action = str(item.get("action"))
+        needed = [profile.action_calls[action]] if action in profile.action_calls else []
+        if action == "apply_effect":
+            needed += [profile.effect_instance, profile.effect_constant(str(item.get("effect")))]
+        missing = [name for name in needed if not _mentions(code, name)]
+        if missing:
+            violations.append(_profile_violation(
+                "VERTICAL_G_ACTION_MISSING", relative,
+                f"{action} on {item.get('trigger')} needs {', '.join(missing)} in {class_name}",
+                observed=missing, expected=dict(item),
+            ))
+        if item.get("trigger") == "on_hit" and float(item.get("chance", 1.0)) < 1.0 and not _mentions(code, "getRandom"):
+            violations.append(_profile_violation(
+                "VERTICAL_G_CHANCE_MISSING", relative,
+                f"{action} happens with chance {item.get('chance')}; roll it with the world or entity getRandom()",
+                expected=item.get("chance"),
+            ))
+    cooldown = spec.get("use_cooldown_seconds")
+    has_cooldown = isinstance(cooldown, (int, float)) and not isinstance(cooldown, bool)
+    if owner == "item" and has_cooldown and not _mentions(code, profile.cooldown_call):
+        violations.append(_profile_violation(
+            "VERTICAL_G_COOLDOWN_MISSING", relative,
+            f"using the item starts a {spec.get('use_cooldown_seconds')} s cooldown through {profile.cooldown_call}()",
+            expected=spec.get("use_cooldown_seconds"),
+        ))
+    sources = "\n".join(_JAVA_COMMENTS.sub("", source) for source in _main_java_sources(root))
+    if not re.search(rf"\bnew\s+{re.escape(class_name)}\s*\(", sources):
+        violations.append(_profile_violation(
+            "VERTICAL_G_CLASS_NOT_USED", relative,
+            f"register the {owner} as new {class_name}(...) so its behaviors run",
+            expected=f"new {class_name}(",
+        ))
+    violations.extend(_foreign_name_violations(code, relative, profile))
+    return violations
+
+
+def _vertical_g_food_violations(root: Path, spec: Mapping[str, Any], resource_roots: tuple[Path, ...] = ()) -> list[ValidationViolation]:
+    """The food item copies its vanilla model's food and consumable components."""
+    from pd_agent.fabric.behaviors import BEHAVIOR_API_PROFILES
+
+    profile = BEHAVIOR_API_PROFILES.get(str(spec.get("api_profile")))
+    model = spec.get("model")
+    source_path = spec.get("source_path")
+    if profile is None or not isinstance(model, str) or not source_path:
+        return [_profile_violation("VERTICAL_G_SPEC_INVALID", "vertical_g_food_v1", "Vertical G food requires model, api_profile and source_path", observed=dict(spec))]
+    relative, text = _vertical_d_read(root, source_path, resource_roots)
+    call = profile.food_call(model)
+    if text is None:
+        return [_profile_violation("VERTICAL_G_SOURCE_MISSING", relative, f"register the food item there with {call} in its settings", observed={"path": relative, "present": False})]
+    code = re.sub(r"\s+", "", _JAVA_COMMENTS.sub("", text))
+    violations: list[ValidationViolation] = []
+    if call.replace(" ", "") not in code:
+        violations.append(_profile_violation(
+            "VERTICAL_G_FOOD_MISSING", relative,
+            f"the item settings must copy the vanilla food exactly: {call}",
+            expected=call,
+        ))
+    violations.extend(_foreign_name_violations(_JAVA_COMMENTS.sub("", text), relative, profile))
     return violations
 
 
@@ -1045,6 +1165,10 @@ class PreBuildWorkspaceValidator:
                     violations.extend(_vertical_e_block_violations(root, validation["spec"], self.resource_roots))
                 if profile == "vertical_e_data_v1":
                     violations.extend(_vertical_e_data_violations(root, validation["spec"], self.resource_roots))
+                if profile == "vertical_g_behavior_v1":
+                    violations.extend(_vertical_g_behavior_violations(root, validation["spec"], self.resource_roots))
+                if profile == "vertical_g_food_v1":
+                    violations.extend(_vertical_g_food_violations(root, validation["spec"], self.resource_roots))
 
         violations.extend(_initialization_violations(root, data.get("validation_requirements", ())))
 
