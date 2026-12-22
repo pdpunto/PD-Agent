@@ -142,8 +142,14 @@ def _material_section(data: Mapping[str, Any], names: Mapping[str, str], goal: M
     ids = material_names(model, material_id)
     namespace = _namespace(goal, root, material_id)
 
+    # The guide speaks the request language: its lang names win over the en_us ones.
+    local = {
+        str(entry["id"]): str(entry["name"]) for entry in data.get("translations", ())
+        if isinstance(entry, Mapping) and str(entry.get("locale", "")).startswith(f"{language}_")
+    }
+
     def name(identifier: str) -> str:
-        return names.get(identifier, identifier.replace("_", " ").title())
+        return local.get(identifier) or names.get(identifier, identifier.replace("_", " ").title())
 
     material = name(ids["material"])
     title = str(decision.get("display_name") or material)

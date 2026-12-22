@@ -45,14 +45,20 @@ def _goal(tmp_path: Path, request: dict) -> dict:
     return goal
 
 
-def test_spanish_request_names_everything_like_vanilla() -> None:
+def test_spanish_request_keeps_english_in_en_us_and_adds_es_es_names() -> None:
     expansion = expand_material({"id": "tin", "display_name": "Estaño", "language": "es"})
-    names = {item["item_id"]: item["display_name"] for item in expansion.items}
-    blocks = {block["block_id"]: block["display_name"] for block in expansion.blocks}
+    english = {item["item_id"]: item["display_name"] for item in expansion.items}
+    english.update({block["block_id"]: block["display_name"] for block in expansion.blocks})
+    spanish = {entry["id"]: entry["name"] for entry in expansion.material_data[0]["translations"]}
 
-    assert names["tin_ingot"] == "Lingote de estaño" and names["raw_tin"] == "Estaño en bruto"
-    assert names["tin_pickaxe"] == "Pico de estaño" and names["tin_leggings"] == "Grebas de estaño"
-    assert blocks["deepslate_tin_ore"] == "Mena de estaño de pizarra profunda"
+    # en_us (what the agent writes) stays English, so an English game shows English names.
+    assert english["tin_ingot"] == "Tin Ingot" and english["deepslate_tin_ore"] == "Deepslate Tin Ore"
+    assert spanish["tin_ingot"] == "Lingote de estaño" and spanish["raw_tin"] == "Estaño en bruto"
+    assert spanish["tin_pickaxe"] == "Pico de estaño" and spanish["tin_leggings"] == "Grebas de estaño"
+    assert spanish["deepslate_tin_ore"] == "Mena de estaño de pizarra profunda"
+    assert {entry["locale"] for entry in expansion.material_data[0]["translations"]} == {"es_es"}
+    assert set(spanish) == set(english)
+    assert "translations" not in expand_material({"id": "tin"}).material_data[0]
     assert expansion.decision.language == "es" and expansion.decision.display_name == "Estaño"
     with pytest.raises(MaterialExpansionError):
         expand_material({"id": "tin", "language": "fr"})
@@ -122,3 +128,22 @@ def test_delivery_writes_the_guide_and_never_fails_because_of_it(tmp_path: Path)
     broken = SimpleNamespace(task_contract=SimpleNamespace(goal="{not json"), project_root=tmp_path / "mod")
     service.storage = SimpleNamespace(read_run_state=lambda run_id: broken)
     service._write_guide(SimpleNamespace(run_id="run"), jar)  # no exception
+
+
+def test_spanish_contract_ships_an_es_es_lang_file_written_by_pd_agent(tmp_path: Path) -> None:
+    from pd_agent.product.fabric import _write_translations
+
+    contract = resolve_contract(tmp_path / "p", {"material": {"id": "sapphire", "display_name": "Zafiro", "language": "es"}})
+    spec = next(item.spec for item in contract.validation_requirements if item.spec.get("profile") == "vertical_e_data_v1")
+    assert "src/main/resources/assets/examplemod/lang/es_es.json" in spec["data_files"]
+
+    root = tmp_path / "mod"
+    lang = root / "src/main/resources/assets/examplemod/lang/es_es.json"
+    lang.parent.mkdir(parents=True)
+    lang.write_text('{"item.examplemod.other": "Otro"}', encoding="utf-8")
+    _write_translations(spec["translations"], "examplemod", root)
+
+    values = json.loads(lang.read_text(encoding="utf-8"))
+    assert values["item.examplemod.other"] == "Otro"  # existing entries are kept
+    assert values["item.examplemod.sapphire_pickaxe"] == "Pico de zafiro"
+    assert values["block.examplemod.deepslate_sapphire_ore"] == "Mena de zafiro de pizarra profunda"

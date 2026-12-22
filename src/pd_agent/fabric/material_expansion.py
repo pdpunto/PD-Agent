@@ -96,6 +96,22 @@ _NAMES: Mapping[str, Mapping[str, str]] = {
 }
 
 
+_LOCALES = {"en": "en_us", "es": "es_es"}
+
+
+def _object_names(
+    kind: str, names: Mapping[str, str], pieces: list[str], material_id: str, language: str, display: str,
+) -> dict[str, str]:
+    """Every new item and block id -> its name in one language, vanilla style."""
+    result = {names["material"]: display if kind == "gem" else localized_name(language, "ingot", display)}
+    for role in ("raw", "nugget", "ore", "deepslate_ore", "block", "raw_block"):
+        if role in names:
+            result[names[role]] = localized_name(language, role, display)
+    for piece in pieces:
+        result[f"{material_id}_{piece}"] = localized_name(language, piece, display)
+    return result
+
+
 def localized_name(language: str, key: str, display: str) -> str:
     """A derived item or block name in the request language (vanilla style)."""
     return _NAMES[language][key].format(M=display, m=display.lower() if language == "es" else display)
@@ -186,20 +202,13 @@ def expand_material(request: Mapping[str, Any]) -> MaterialExpansion:
     if language not in LANGUAGES:
         raise MaterialExpansionError(f"material language must be one of: {', '.join(LANGUAGES)}")
     display = request.get("display_name") or material_id.replace("_", " ").title()
+    # en_us always carries English names (the game falls back to it); another
+    # request language gets its own lang file, written by PD Agent.
+    english = display if language == "en" else str(request.get("english_name") or material_id.replace("_", " ").title())
     base = equipment_base(model)
     decision = MaterialDecision(material_id, model.name, model.kind, base, tint, include, reason, language, display)
 
     names = material_names(model, material_id)
-    items: list[dict[str, Any]] = []
-    item_displays = {
-        "material": display if model.kind == "gem" else localized_name(language, "ingot", display),
-        "raw": localized_name(language, "raw", display),
-        "nugget": localized_name(language, "nugget", display),
-    }
-    for role in ("material", "raw", "nugget"):
-        if role in names:
-            items.append(_item(names[role], item_displays[role], f"minecraft:item/{model.roles[role]}", tint))
-
     pieces: list[str] = []
     if "tools" in include:
         pieces.extend(TOOL_PIECES)
@@ -207,26 +216,37 @@ def expand_material(request: Mapping[str, Any]) -> MaterialExpansion:
         pieces.extend(WEAPON_PIECES)
     if "armor" in include:
         pieces.extend(ARMOR_PIECES)
+    english_names = _object_names(model.kind, names, pieces, material_id, "en", english)
+
+    items: list[dict[str, Any]] = []
+    for role in ("material", "raw", "nugget"):
+        if role in names:
+            items.append(_item(names[role], english_names[names[role]], f"minecraft:item/{model.roles[role]}", tint))
     for piece in pieces:
-        item = _item(
-            f"{material_id}_{piece}", localized_name(language, piece, display),
-            f"minecraft:item/{vanilla_equipment_piece(base, piece)}", tint,
-        )
+        item_id = f"{material_id}_{piece}"
+        item = _item(item_id, english_names[item_id], f"minecraft:item/{vanilla_equipment_piece(base, piece)}", tint)
         item["equipment"] = _equipment(base, piece)
         items.append(item)
 
-    block_displays = {role: localized_name(language, role, display) for role in ("ore", "deepslate_ore", "block", "raw_block")}
+    block_roles = tuple(role for role in ("ore", "deepslate_ore", "block", "raw_block") if role in names)
     blocks = tuple(
         {
             "declaration_key": names[role], "block_id": names[role], "vanilla_block": model.roles[role],
-            "display_name": block_displays[role], "tint": tint,
+            "display_name": english_names[names[role]], "tint": tint,
         }
-        for role in ("ore", "deepslate_ore", "block", "raw_block") if role in names
+        for role in block_roles
     )
-    data = ({
+    material_data: dict[str, Any] = {
         "declaration_key": f"{material_id}-data", "material_id": material_id, "model": model.name,
         "equipment": list(pieces),
-    },)
+    }
+    if language != "en":
+        block_ids = {names[role] for role in block_roles}
+        material_data["translations"] = [
+            {"locale": _LOCALES[language], "kind": "block" if object_id in block_ids else "item", "id": object_id, "name": name}
+            for object_id, name in _object_names(model.kind, names, pieces, material_id, language, display).items()
+        ]
+    data = (material_data,)
     return MaterialExpansion(decision, tuple(items), blocks, data, tuple(pieces))
 
 

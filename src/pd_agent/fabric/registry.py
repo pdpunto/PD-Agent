@@ -329,6 +329,7 @@ MATERIAL_DATA_DEFINITION = _definition(
         "recipe_ids": {"type": "array"},
         "equipment": {"type": "array", "required": False},
         "material_decision": {"type": "object", "required": False},
+        "translations": {"type": "array", "required": False},
     },
     requirements=(
         {"key": "world-generation", "description": "every placed feature of the model is added to the model's biomes"},
@@ -340,7 +341,7 @@ MATERIAL_DATA_DEFINITION = _definition(
             "profile": "vertical_e_data_v1",
             **{key: {"$parameter": key} for key in (
                 "namespace", "material_id", "model", "api_profile", "source_path", "biomes",
-                "placed_features", "data_files", "recipe_ids", "equipment", "material_decision",
+                "placed_features", "data_files", "recipe_ids", "equipment", "material_decision", "translations",
             )},
         },
     },),

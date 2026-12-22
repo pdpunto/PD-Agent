@@ -540,6 +540,10 @@ class ProductFabricTaskContractResolver:
             raise ProductFabricTaskContractError(str(exc), code="INVALID_MATERIAL_DATA") from exc
         material_id = raw["material_id"]
         decision = raw.get("decision")
+        translations = _translation_entries(raw.get("translations", ()), target_mod_id)
+        lang_files = sorted({
+            f"src/main/resources/assets/{target_mod_id}/lang/{entry['locale']}.json" for entry in translations
+        })
         return CapabilityCandidate(
             definition_id="fabric.material_data",
             declaration_key=key,
@@ -551,10 +555,11 @@ class ProductFabricTaskContractResolver:
                 "source_path": f"src/main/java/{target_mod_id}/{_java_class_name(material_id)}WorldGen.java",
                 "biomes": model.biomes,
                 "placed_features": list(placed_feature_ids(model, material_id)),
-                "data_files": [*files["placed_features"], *files["loot_tables"]],
+                "data_files": [*files["placed_features"], *files["loot_tables"], *lang_files],
                 "recipe_ids": list(files["recipe_ids"]),
                 "equipment": list(equipment),
                 **({"material_decision": dict(decision)} if isinstance(decision, Mapping) else {}),
+                **({"translations": translations} if translations else {}),
             },
         )
 
@@ -1118,6 +1123,23 @@ def _with_material_expansion(value: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+_LOCALE = re.compile(r"^[a-z]{2}_[a-z]{2}$")
+
+
+def _translation_entries(raw: Any, namespace: str) -> list[dict[str, str]]:
+    """Names in the request language as lang entries; en_us stays with the agent's sources."""
+    entries = []
+    for item in raw or ():
+        if (
+            not isinstance(item, Mapping) or not _LOCALE.fullmatch(str(item.get("locale", "")))
+            or item.get("locale") == "en_us" or item.get("kind") not in {"item", "block"}
+            or not re.fullmatch(r"[a-z0-9_]+", str(item.get("id", ""))) or not isinstance(item.get("name"), str)
+        ):
+            raise ProductFabricTaskContractError("material translation is invalid", code="INVALID_MATERIAL_DATA")
+        entries.append({"locale": item["locale"], "key": f"{item['kind']}.{namespace}.{item['id']}", "value": item["name"]})
+    return entries
+
+
 # One biome per model biome set where its ores must appear.
 _SAMPLE_BIOMES = {"overworld": "minecraft:plains", "mountains": "minecraft:jagged_peaks"}
 
@@ -1203,6 +1225,26 @@ def _merge_shared_tags(files: Any, project_root: Path) -> list[Any]:
             item = VanillaDataFile(item.source, item.target, {"replace": False, "values": values})
         merged.append(item)
     return merged
+
+
+def _write_translations(entries: Any, namespace: str, project_root: Path) -> None:
+    """Lang files for the request language, merged over any existing entries."""
+    by_locale: dict[str, dict[str, str]] = {}
+    for entry in entries:
+        by_locale.setdefault(str(entry["locale"]), {})[str(entry["key"])] = str(entry["value"])
+    for locale, values in by_locale.items():
+        if not _LOCALE.fullmatch(locale) or not re.fullmatch(r"[a-z0-9_]+", namespace):
+            continue
+        target = project_root / "src/main/resources/assets" / namespace / "lang" / f"{locale}.json"
+        current: dict[str, Any] = {}
+        if target.is_file():
+            try:
+                loaded = json.loads(target.read_text(encoding="utf-8"))
+                current = loaded if isinstance(loaded, dict) else {}
+            except ValueError:
+                current = {}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({**current, **values}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _armor_look_parameters(assets: Mapping[str, Any], namespace: str, item_id: str, slot: str, material: str) -> dict[str, Any]:
@@ -1316,6 +1358,7 @@ class FabricProductExecutionRunner:
                 tuple(spec.get("equipment") or ()),
             )
             materialize_vanilla_data(_merge_shared_tags(files, snapshot.project_root), snapshot.project_root)
+            _write_translations(spec.get("translations") or (), str(spec["namespace"]), Path(snapshot.project_root))
 
     def _prepare_derived_textures(self, contract: FabricTaskContract, snapshot: Any) -> None:
         """Write tinted textures the contract asks for; the model cannot produce PNG bytes."""
