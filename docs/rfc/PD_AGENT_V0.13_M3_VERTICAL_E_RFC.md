@@ -1,0 +1,109 @@
+# PD Agent v0.13 M3 Vertical E: Complete Material (RFC + Plan)
+
+Status: OPEN
+Branch: `v0.13-vertical-e`
+Platforms: Fabric 1.21.11 (Yarn) and Fabric 26.2 (Mojang)
+
+## Goal
+
+When a user asks for content made of a new material ("sapphire tools"), PD
+Agent delivers everything needed to reach it in survival, the way vanilla
+does for a comparable material, even if the user did not ask for it:
+
+- the ore that spawns in the world: dimension, layers, vein size, rarity;
+- which pickaxe tier mines it;
+- what the ore drops, and whether the drop must be smelted;
+- the material item, a storage block, and the recipes between them;
+- the requested tools, weapons and armor, with their crafting recipes;
+- every block and item in its creative tab, rendered and tinted.
+
+## Principle: Copy a Vanilla Model
+
+Each material follows one vanilla reference material. PD Agent reads that
+material's data files from the game jar and renames them, so the new
+material spawns, drops and smelts exactly like its model. Nothing about
+worldgen is invented.
+
+| Kind | Vanilla models | Chain |
+| --- | --- | --- |
+| `gem` | diamond, emerald, lapis, redstone | ore drops the gem; Fortune and Silk Touch as vanilla |
+| `metal` | iron, gold, copper | ore drops a raw item; smelting or blasting gives the ingot |
+
+A sapphire is a gem modeled on diamond by default: same layers and rarity,
+deepslate variant, iron pickaxe needed, drops 1 sapphire, blue tint.
+
+Processed materials (plastics and the like) need custom chains and are a
+non-goal here.
+
+## Request
+
+```json
+{
+  "material": {
+    "id": "sapphire",
+    "display_name": "Sapphire",
+    "kind": "gem",
+    "model": "diamond",
+    "tint": "#2050C8",
+    "include": ["tools", "weapons", "armor"]
+  }
+}
+```
+
+- `model` defaults to `diamond` for gems and `iron` for metals.
+- `include` lists the equipment families. The future UI asks the user; until
+  then all three are the default.
+- Stats copy the model material. Custom stats (slider form) are a later
+  vertical.
+
+## Expansion
+
+The resolver expands one material into the existing capabilities plus new
+ones:
+
+| Part | Gem (model diamond) | Metal (model iron) |
+| --- | --- | --- |
+| Items | `sapphire` | `raw_x`, `x_ingot` (and nugget if the model has one) |
+| Ore blocks | `sapphire_ore`, `deepslate_sapphire_ore` | `x_ore`, `deepslate_x_ore` |
+| Storage | `sapphire_block` | `x_block`, `raw_x_block` |
+| Recipes | 9 gems <-> block; smelting/blasting ore -> gem | 9 <-> block; smelting/blasting raw and ore -> ingot |
+| Equipment | Vertical C tools, weapons, armor with tinted worn look | same |
+
+New capabilities:
+
+- `fabric.ore_block`: block copying the model ore's settings (hardness,
+  sound, XP), its block item, blockstate, models, item definition, tinted
+  texture from the vanilla ore, loot table copied from the model, the
+  `mineable/pickaxe` and `needs_<tier>_tool` tags, tab `natural_blocks`.
+- `fabric.ore_feature`: configured and placed feature JSON copied from the
+  model, and `BiomeModifications.addFeature` in the model's biomes
+  (overworld; emerald only in mountains).
+- `fabric.storage_block`: plain block copying the model block, tab
+  `building_blocks`.
+- `fabric.smelting`: smelting and blasting recipes copied from the model.
+
+## Who Writes What
+
+Like derived textures, PD Agent writes every data file copied from vanilla
+before the model runs: worldgen features, block loot tables, tags and
+smelting recipes. The model writes the Java (blocks, block items, feature
+registration) and the assets that reference the contract textures. PRE_BUILD
+checks both.
+
+## Lots
+
+| Lot | Content |
+| --- | --- |
+| E1 | This RFC |
+| E2 | Vanilla data reader: read and rename model files from the jar on both platforms |
+| E3 | `fabric.ore_block` and `fabric.storage_block`: resolver, PRE_BUILD, Brain |
+| E4 | `fabric.ore_feature` and `fabric.smelting`: resolver, PRE_BUILD, Brain |
+| E5 | Material expander: one `material` request becomes the full composition |
+| E6 | Runtime probes: blocks, loot, tags, feature registered and placed in the biome |
+| E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it, smelt, craft) |
+
+## Non-goals
+
+- Custom stats and the slider form.
+- Processed materials with custom machines or chains.
+- Nether or End ores (the model data supports it; not exposed yet).
