@@ -109,6 +109,15 @@ smelting recipes. The model writes the Java (blocks, block items, feature
 registration) and the assets that reference the contract textures. PRE_BUILD
 checks both.
 
+## Player Guide
+
+Next to the `.jar`, PD Agent delivers a `README.md` player guide so the
+player is not lost: where the ore spawns (dimension, layers, rarity), which
+pickaxe mines it, what it drops with and without Silk Touch and Fortune,
+smelting, every crafting recipe, and the item stats. It is generated
+deterministically from the contract and the copied vanilla data, never
+written by the model, and uses the language of the request.
+
 ## Lots
 
 | Lot | Content |
@@ -119,6 +128,7 @@ checks both.
 | E4 | `fabric.ore_feature` and `fabric.smelting`: resolver, PRE_BUILD, Brain |
 | E5 | Material expander: PD Agent silently chooses kind and model (table, then provider), records the choice in the run report, and expands one `material` request into the full composition |
 | E6 | Runtime probes: blocks, loot, tags, feature registered and placed in the biome |
+| E6b | Player guide: README.md generated from the contract and the copied data, delivered with the jar |
 | E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it with and without Silk Touch, smelt, craft) |
 
 ## Non-goals
