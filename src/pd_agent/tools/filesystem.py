@@ -8,6 +8,7 @@ from typing import Any, Mapping, Sequence
 
 from pd_agent.core import (
     FileExistsToolValidationError,
+    FileMissingToolValidationError,
     Tool,
     ToolExecutionError,
     ToolResult,
@@ -289,6 +290,12 @@ class WriteFileTool:
 
     def execute(self, context: ToolExecutionContext, arguments: Mapping[str, Any]) -> ToolResult:
         resolver = SecurePathResolver(context.project_root)
+        candidate = resolver.resolve_relative(arguments["path"])
+        if not candidate.exists():
+            raise FileMissingToolValidationError(
+                f"file does not exist: {arguments['path']!r}. write_file only modifies existing files. "
+                "use create_file to create a new file."
+            )
         target = resolver.resolve_existing_file(arguments["path"])
         resolver.reject_protected_mutation(target)
         content = str(arguments["content"])

@@ -30,6 +30,13 @@ class FileExistsToolValidationError(ToolValidationError):
     recoverable = True
 
 
+class FileMissingToolValidationError(ToolValidationError):
+    """Recoverable write-file precondition failure."""
+
+    rejection_code = "file_missing"
+    recoverable = True
+
+
 class ToolExecutionError(PDAgentError):
     """Tool execution failed."""
 

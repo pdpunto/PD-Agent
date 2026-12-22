@@ -102,6 +102,7 @@ class ActionGateState(StrEnum):
     STALLED = "stalled"
 
 
+_RECOVERABLE_REJECTION_CODES = frozenset({"file_exists", "file_missing"})
 _INSPECTION_TOOLS = frozenset({"list_directory", "read_file", "search_text"})
 _BROAD_INSPECTION_TOOLS = frozenset({"list_directory", "search_text"})
 _ACTION_REQUIRED_STEP = 3
@@ -764,7 +765,8 @@ class AgentRuntime:
             self._observe_progress(
                 run_state,
                 tool_results=(result,),
-                recoverable_rejection=result.status == ToolResultStatus.REJECTED and result.metadata.get("rejection_code") == "file_exists",
+                recoverable_rejection=result.status == ToolResultStatus.REJECTED
+                and result.metadata.get("rejection_code") in _RECOVERABLE_REJECTION_CODES,
             )
             if run_state.state.is_terminal():
                 break
@@ -1354,13 +1356,13 @@ class AgentRuntime:
 
     def _tool_results_have_recoverable_rejection(self, tool_results: tuple[ToolResult, ...]) -> bool:
         return any(
-            result.status == ToolResultStatus.REJECTED and result.metadata.get("rejection_code") == "file_exists"
+            result.status == ToolResultStatus.REJECTED and result.metadata.get("rejection_code") in _RECOVERABLE_REJECTION_CODES
             for result in tool_results
         )
 
     def _tool_results_have_fatal_rejection(self, tool_results: tuple[ToolResult, ...]) -> bool:
         return any(
-            result.status == ToolResultStatus.REJECTED and result.metadata.get("rejection_code") != "file_exists"
+            result.status == ToolResultStatus.REJECTED and result.metadata.get("rejection_code") not in _RECOVERABLE_REJECTION_CODES
             for result in tool_results
         )
 

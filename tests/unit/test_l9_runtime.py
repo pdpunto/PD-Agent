@@ -491,6 +491,55 @@ def test_first_file_exists_can_recover_to_write_and_build(tmp_path: Path) -> Non
     assert any(event.payload["consecutive_recoverable_rejections"] == 1 for event in model_called_events)
 
 
+def test_write_file_on_missing_path_recovers_with_create_file(tmp_path: Path) -> None:
+    root = _runtime_project(tmp_path / "file-missing-recover", build_state="fail")
+    provider = ScriptedProvider(
+        [
+            AgentResponse(
+                assistant_message="plan",
+                tool_calls=(
+                    ToolCall(
+                        call_id="1",
+                        tool_name="write_file",
+                        arguments={"path": "new-file.txt", "content": "hello\n"},
+                    ),
+                ),
+            ),
+            AgentResponse(
+                assistant_message="recover",
+                tool_calls=(
+                    ToolCall(
+                        call_id="2",
+                        tool_name="create_file",
+                        arguments={"path": "new-file.txt", "content": "hello\n"},
+                    ),
+                    ToolCall(
+                        call_id="3",
+                        tool_name="write_file",
+                        arguments={"path": "build-state.txt", "content": "pass\n"},
+                    ),
+                ),
+            ),
+        ]
+    )
+    controller, _storage = _controller(
+        root,
+        provider,
+        limits=ExecutionLimits(max_agent_steps=10, max_tool_calls=10, max_build_attempts=5),
+    )
+
+    run_state, report = controller.run(root, "recover from missing file")
+
+    assert run_state.state.value == "COMPLETED"
+    assert report.final_state.value == "COMPLETED"
+    rejected = provider.requests[1].tool_results[0]
+    assert rejected.status.value == "rejected"
+    assert rejected.metadata["rejection_code"] == "file_missing"
+    assert rejected.metadata["recoverable"] is True
+    assert "use create_file" in (rejected.error or "")
+    assert (root / "new-file.txt").read_text(encoding="utf-8") == "hello\n"
+
+
 def test_repeated_file_exists_rejection_fails_controlled(tmp_path: Path) -> None:
     root = _runtime_project(tmp_path / "file-exists-repeat", build_state="fail")
     provider = ScriptedProvider(

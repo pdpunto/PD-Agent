@@ -200,8 +200,8 @@ def test_invalid_input_unknown_tool_and_noop_write_rejections(tmp_path: Path) ->
     assert write_missing.status == ToolResultStatus.REJECTED
     assert create_exists.metadata["recoverable"] is True
     assert create_exists.metadata["rejection_code"] == "file_exists"
-    assert write_missing.metadata["recoverable"] is False
-    assert "rejection_code" not in write_missing.metadata
+    assert write_missing.metadata["recoverable"] is True
+    assert write_missing.metadata["rejection_code"] == "file_missing"
 
     event_types = [
         json.loads(line)["event_type"]
