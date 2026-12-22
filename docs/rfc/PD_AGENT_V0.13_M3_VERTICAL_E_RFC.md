@@ -1,6 +1,6 @@
 # PD Agent v0.13 M3 Vertical E: Complete Material (RFC + Plan)
 
-Status: OPEN
+Status: CLOSED; see `docs/validation/PD_AGENT_V0.13_M3_VERTICAL_E_CLOSURE.md`
 Branch: `v0.13-vertical-e`
 Platforms: Fabric 1.21.11 (Yarn) and Fabric 26.2 (Mojang)
 
@@ -129,7 +129,7 @@ written by the model, and uses the language of the request.
 | E5 | Material expander: PD Agent silently chooses kind and model (table, then provider), records the choice in the run report, and expands one `material` request into the full composition. Done: `fabric/material_expansion.py` (known-material table, then a name heuristic: `-ium`/`-ite` read as metals, the rest as gems; a provider fallback is deferred). The choice and tint travel in the `fabric.material_data` spec as `material_decision`. Gems get diamond equipment and metals their own tier, with the vanilla attack values per piece; equipment recipes are copied from the tier's vanilla recipes with the material swapped, so shapes stay vanilla |
 | E6 | Runtime probes: blocks, loot, tags, feature registered and placed in the biome. Done: one `MATERIAL_SEMANTICS` observation per material, probed on both harnesses. Each new block must carry the same gameplay tags as its vanilla block (pickaxe, needed tier, beacon base); each ore must drop the material (or raw metal) with a plain diamond pickaxe and itself with Silk Touch; every placed feature must be registered and present at the underground-ores step of a sample biome (plains, or jagged peaks for mountain models) |
 | E6b | Player guide: README.md generated from the contract and the copied data, delivered with the jar. Done: `product/player_guide.py` writes it next to the jar when the delivery is created (never blocking it). Layers come from the copied placed features, recipes are drawn from the copied recipe files, and stats are the in-game values of the vanilla tier. The `material` request takes `language` (`en` default, `es`), which also names every item and block vanilla style ("Pico de zafiro"). Only a README carrying PD Agent's marker is ever replaced or removed |
-| E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it with and without Silk Touch, smelt, craft) |
+| E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it with and without Silk Touch, smelt, craft). Done: COMPLETE on 1.21.11 and 26.2, accepted in game by the user; fixes and evidence in the closure document |
 
 ## Non-goals
 
