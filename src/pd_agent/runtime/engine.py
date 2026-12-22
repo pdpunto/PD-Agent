@@ -88,6 +88,8 @@ class _LoopTelemetry:
     retained_file_evidence: dict[str, _RetainedFileEvidence] = field(default_factory=dict)
     validation_repair_pending: bool = False
     validation_repair_mutated: bool = False
+    # Answers without any tool call while a repair is pending; the first one gets a nudge.
+    validation_repair_idle_responses: int = 0
 
 
 class ActionGateState(StrEnum):
@@ -134,9 +136,10 @@ def _format_validation_violation(violation: ValidationViolation) -> list[str]:
         ("actual", violation.actual),
         ("observed", violation.observed),
     ):
-        if value is not None:
+        # A repeat of `actual` adds nothing; long repair rounds stay readable.
+        if value is not None and not (name == "observed" and value == violation.actual):
             lines.append(f"  {name}: {_format_validation_feedback_value(value)}")
-    if violation.evidence_refs:
+    if violation.evidence_refs and list(violation.evidence_refs) != [f"workspace/{violation.requirement}"]:
         lines.append(
             "  evidence_refs: "
             + _format_validation_feedback_value(list(violation.evidence_refs))
@@ -298,6 +301,7 @@ class AgentRuntime:
                     progress_detected = self._tool_results_have_change(tool_results)
                     if progress_detected and self._telemetry.validation_repair_pending:
                         self._telemetry.validation_repair_mutated = True
+                        self._telemetry.validation_repair_idle_responses = 0
                     pending_tool_calls = response.tool_calls
                     pending_tool_results = tool_results
                     pending_provider_continuations = response.provider_continuations
@@ -307,10 +311,20 @@ class AgentRuntime:
                         and not response.tool_calls
                         and not tool_results
                     ):
-                        run_state.state = RunStatus.FAILED
-                        run_state.termination_reason = SEMANTIC_REPAIR_NO_MUTATION
+                        self._telemetry.validation_repair_idle_responses += 1
+                        if self._telemetry.validation_repair_idle_responses >= 2:
+                            run_state.state = RunStatus.FAILED
+                            run_state.termination_reason = SEMANTIC_REPAIR_NO_MUTATION
+                            self._persist_state(run_state)
+                            break
+                        # Self-healing: one idle answer gets a concrete nudge, not the end of the run.
+                        history.append(AgentMessage(role="user", content=(
+                            "You answered without any tool call, but the validation diagnostics above are still open. "
+                            "Do not stop and do not explain: call the file tools now and fix several diagnostics "
+                            "in this answer, starting with the missing Java sources, then the missing resources."
+                        )))
                         self._persist_state(run_state)
-                        break
+                        continue
 
                     if (
                         not response.tool_calls
@@ -1135,6 +1149,7 @@ class AgentRuntime:
         self._prepare_repair_knowledge(result)
         self._telemetry.validation_repair_pending = True
         self._telemetry.validation_repair_mutated = False
+        self._telemetry.validation_repair_idle_responses = 0
         self._reset_action_pressure(run_state)
         run_state.transition_to(RunStatus.CORRECTING)
         return "REPAIR"
@@ -1219,6 +1234,7 @@ class AgentRuntime:
                 self._prepare_repair_knowledge(staged_result)
                 self._telemetry.validation_repair_pending = True
                 self._telemetry.validation_repair_mutated = False
+                self._telemetry.validation_repair_idle_responses = 0
                 self._reset_action_pressure(run_state)
                 run_state.transition_to(RunStatus.CORRECTING)
                 return "REPAIR"

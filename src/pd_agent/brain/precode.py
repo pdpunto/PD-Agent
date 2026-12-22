@@ -139,8 +139,9 @@ class PreCodeKnowledgeNeedDeriver:
         metadata = metadata or {}
         text = " ".join((task_text, *[str(signal) for signal in capability_signals],
                          *[str(value) for value in metadata.values() if isinstance(value, str)])).casefold()
-        if self._is_vertical_a(text):
-            return self._derive_vertical_a(environment)
+        # Structured verticals (E, D, C) carry unambiguous capability markers and
+        # are checked first: a material contract also mentions blocks, BlockItem,
+        # recipes and models, which the loose Vertical A wording test would match.
         if self._is_vertical_e(text):
             # Only the vanilla blocks the request copies are served as examples.
             vanilla = tuple(sorted(set(re.findall(r'"vanilla_block"\s*:\s*"([a-z_]+)"', text))))
@@ -167,6 +168,8 @@ class PreCodeKnowledgeNeedDeriver:
             return self._derive_domains(environment, "vertical-d", "Vertical D", domains)
         if self._is_vertical_c(text):
             return self._derive_vertical_c(environment)
+        if self._is_vertical_a(text):
+            return self._derive_vertical_a(environment)
         if self._is_vertical_b(text):
             return self._derive_vertical_b(environment)
         capabilities = [capability for capability, aliases in _CAPABILITIES

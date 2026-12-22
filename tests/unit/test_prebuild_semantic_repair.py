@@ -343,3 +343,49 @@ def test_malformed_contract_is_not_agent_repair_feedback(tmp_path: Path) -> None
     root.mkdir()
     with pytest.raises(PreBuildValidationError):
         PreBuildWorkspaceValidator().validate(root, {"required_resources": "invalid"})
+
+
+def _idle_repair_run(tmp_path: Path, *responses: AgentResponse):
+    root = _runtime_project(tmp_path / "idle", build_state="pass")
+    lang_path = "assets/examplemod/lang/en_us.json"
+    provider = ScriptedProvider([
+        AgentResponse(
+            assistant_message="source",
+            tool_calls=(ToolCall(call_id="1", tool_name="write_file", arguments={"path": "src/main/java/com/example/ExampleMod.java", "content": "class ExampleMod {}\n"}),),
+        ),
+        *responses,
+    ])
+    controller, _storage = _controller(root, provider)
+    controller.pre_build_validator = PreBuildWorkspaceValidator()
+    contract = _contract(_json_resource(lang_path, {"kind": "json_pointer_present", "path": "/item.example"}))
+    run_state, _report = controller.run(root, "idle repair", validation_contract=contract)
+    return run_state, provider
+
+
+def test_one_idle_repair_answer_gets_a_nudge_and_the_repair_continues(tmp_path: Path) -> None:
+    run_state, provider = _idle_repair_run(
+        tmp_path,
+        AgentResponse(assistant_message="done", tool_calls=()),
+        AgentResponse(
+            assistant_message="repair resource",
+            tool_calls=(ToolCall(call_id="2", tool_name="create_file", arguments={"path": "assets/examplemod/lang/en_us.json", "content": '{"item.example": "Example"}\n'}),),
+        ),
+    )
+
+    assert run_state.state.value == "COMPLETED"
+    assert any(
+        "You answered without any tool call" in message.content
+        for request in provider.requests for message in request.messages
+    )
+
+
+def test_two_idle_repair_answers_in_a_row_stop_the_run(tmp_path: Path) -> None:
+    run_state, _provider = _idle_repair_run(
+        tmp_path,
+        AgentResponse(assistant_message="done", tool_calls=()),
+        AgentResponse(assistant_message="still done", tool_calls=()),
+    )
+
+    assert run_state.state.value == "FAILED"
+    assert run_state.termination_reason == "semantic repair produced no mutation"
+    assert run_state.build_attempt_count == 0

@@ -127,3 +127,32 @@ def test_equipment_recipe_with_unknown_ingredient_is_refused(tmp_path: Path) -> 
         }))
     with pytest.raises(VanillaDataError):
         vanilla_material_data("diamond", "gemmod", "sapphire", [jar], ("sword",))
+
+
+@pytest.mark.parametrize("platform", ["1.21.11", "26.2"])
+def test_brain_serves_vertical_e_for_a_real_material_contract(tmp_path: Path, platform: str) -> None:
+    """The runtime derives needs from the whole contract text, which also mentions
+    blocks, BlockItem, recipes and models: it must still be Vertical E, not Vertical A."""
+    from pd_agent.brain import FabricVerticalAKnowledgeSource, PreCodeKnowledgeNeedDeriver
+    from pd_agent.brain.models import KnowledgeRetrievalResult, KnowledgeRetrievalStatus
+    from pd_agent.context.knowledge import KnowledgeContextSource, _context_bytes
+    from tests.unit.test_m3_vertical_a_brain import LEGACY, MODERN
+
+    contract = resolve_contract(tmp_path, {"material": {"id": "sapphire", "display_name": "Zafiro", "language": "es"}}, platform=platform)
+    task_text = " ".join((contract.goal, *(item.description for item in contract.requirements)))
+    signals = [*contract.required_capabilities, *(item.query for item in contract.knowledge_signals)]
+    environment = LEGACY if platform == "1.21.11" else MODERN
+
+    needs = PreCodeKnowledgeNeedDeriver().derive(
+        task_text, environment, capability_signals=signals, metadata=contract.environment_constraints.to_dict(),
+    ).needs
+
+    assert all(need.id.startswith("pre-code:vertical-e:") for need in needs)
+    assert {"material_block_registration", "material_world_generation", "equipment_platform_api"} <= {need.query for need in needs}
+    source = FabricVerticalAKnowledgeSource()
+    total = 0
+    for need in needs:
+        result = source.resolve(need, offline=True)
+        assert result.status.value == "SUCCESS", need.query
+        total += _context_bytes(KnowledgeRetrievalResult(KnowledgeRetrievalStatus.SUCCESS, need, (result.items[0],)), result.items[0])
+    assert total <= KnowledgeContextSource().max_context_bytes, total
