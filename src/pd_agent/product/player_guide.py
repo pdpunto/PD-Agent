@@ -1,10 +1,12 @@
-"""Player guide delivered next to the jar (Vertical E).
+"""Player guide delivered next to the jar (Verticals E and G).
 
 PD Agent never chats with the player. Everything a player needs to reach a
 new material in survival goes into one README written deterministically from
 the contract and from the data files PD Agent copied into the mod: where the
 ore spawns and at which layers, the pickaxe it needs, what it drops with and
-without Silk Touch, smelting, every crafting recipe and the stats.
+without Silk Touch, smelting, every crafting recipe and the stats. Items and
+blocks with behaviors or food get an "Abilities" section: what each one does
+and how to trigger it, with the same defaults the contract applied.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from pd_agent.fabric.behaviors import VANILLA_FOODS, plan_behaviors, plan_food
 from pd_agent.fabric.vanilla_data import EQUIPMENT_PIECES, MATERIAL_MODELS, material_names
 
 GUIDE_FILENAME = "README.md"
@@ -89,6 +92,25 @@ _TEXT: Mapping[str, Mapping[str, str]] = {
 }
 
 
+def player_guide(goal: Mapping[str, Any], project_root: Path) -> str | None:
+    """The README for a resolved request: materials, then abilities; None when there is neither."""
+    materials = material_player_guide(goal, project_root)
+    language = next(
+        (
+            str(item["decision"]["language"]) for item in goal.get("material_data", ())
+            if isinstance(item.get("decision"), Mapping) and item["decision"].get("language") in _TEXT
+        ),
+        "en",
+    )
+    abilities = _abilities_section(goal, language)
+    if not abilities:
+        return materials
+    if materials is None:
+        title = _ABILITY_TEXT[language]["guide_title"]
+        return GUIDE_MARKER + "\n" + f"# {title}\n\n" + abilities.rstrip() + "\n"
+    return materials + "\n" + abilities.rstrip() + "\n"
+
+
 def material_player_guide(goal: Mapping[str, Any], project_root: Path) -> str | None:
     """The README for every material of a resolved request, or None when there is none."""
     materials = [item for item in goal.get("material_data", ()) if isinstance(item.get("decision"), Mapping)]
@@ -100,16 +122,16 @@ def material_player_guide(goal: Mapping[str, Any], project_root: Path) -> str | 
 
 
 def write_player_guide(goal: Mapping[str, Any], project_root: Path, artifact_path: Path) -> Path | None:
-    """Write the guide next to the jar; returns its path, or None when the request has no material.
+    """Write the guide next to the jar; returns its path, or None when there is nothing to explain.
 
     A guide left by an earlier request is removed when this one has no
-    material; a README.md PD Agent did not write is never touched.
+    material and no ability; a README.md PD Agent did not write is never touched.
     """
     target = Path(artifact_path).parent / GUIDE_FILENAME
     ours = target.is_file() and target.read_text(encoding="utf-8", errors="replace").startswith(GUIDE_MARKER)
     if target.exists() and not ours:
         return None
-    text = material_player_guide(goal, project_root)
+    text = player_guide(goal, project_root)
     if text is None:
         if ours:
             target.unlink()
@@ -326,4 +348,160 @@ def _stats(
     return lines
 
 
-__all__ = ["GUIDE_FILENAME", "GUIDE_MARKER", "delivered_guide", "material_player_guide", "write_player_guide"]
+# --- Abilities (Vertical G) -------------------------------------------------
+
+# Names as the game shows them (en_us and es_es lang files of 1.21.11).
+_EFFECT_NAMES: Mapping[str, Mapping[str, str]] = {
+    "en": {
+        "speed": "Speed", "slowness": "Slowness", "haste": "Haste", "mining_fatigue": "Mining Fatigue",
+        "strength": "Strength", "jump_boost": "Jump Boost", "nausea": "Nausea", "regeneration": "Regeneration",
+        "resistance": "Resistance", "fire_resistance": "Fire Resistance", "water_breathing": "Water Breathing",
+        "invisibility": "Invisibility", "blindness": "Blindness", "night_vision": "Night Vision", "hunger": "Hunger",
+        "weakness": "Weakness", "poison": "Poison", "wither": "Wither", "health_boost": "Health Boost",
+        "absorption": "Absorption", "glowing": "Glowing", "levitation": "Levitation", "luck": "Luck",
+        "unluck": "Bad Luck", "slow_falling": "Slow Falling", "conduit_power": "Conduit Power",
+        "dolphins_grace": "Dolphin's Grace", "darkness": "Darkness",
+    },
+    "es": {
+        "speed": "Velocidad", "slowness": "Lentitud", "haste": "Prisa minera", "mining_fatigue": "Fatiga minera",
+        "strength": "Fuerza", "jump_boost": "Supersalto", "nausea": "Náusea", "regeneration": "Regeneración",
+        "resistance": "Resistencia", "fire_resistance": "Cuerpo ignífugo", "water_breathing": "Apnea",
+        "invisibility": "Invisibilidad", "blindness": "Ceguera", "night_vision": "Visión nocturna", "hunger": "Hambre",
+        "weakness": "Debilidad", "poison": "Veneno", "wither": "Descomposición", "health_boost": "Salud mejorada",
+        "absorption": "Absorción", "glowing": "Luminiscencia", "levitation": "Levitación", "luck": "Suerte",
+        "unluck": "Mala suerte", "slow_falling": "Caída lenta", "conduit_power": "Canalización",
+        "dolphins_grace": "Gracia de delfín", "darkness": "Oscuridad",
+    },
+}
+_FOOD_NAMES: Mapping[str, Mapping[str, str]] = {
+    "en": {
+        "cookie": "Cookie", "apple": "Apple", "melon_slice": "Melon Slice", "dried_kelp": "Dried Kelp", "bread": "Bread",
+        "baked_potato": "Baked Potato", "pumpkin_pie": "Pumpkin Pie", "cooked_beef": "Steak",
+        "cooked_porkchop": "Cooked Porkchop", "cooked_chicken": "Cooked Chicken", "cooked_mutton": "Cooked Mutton",
+        "cooked_salmon": "Cooked Salmon", "cooked_cod": "Cooked Cod", "golden_carrot": "Golden Carrot",
+        "golden_apple": "Golden Apple", "enchanted_golden_apple": "Enchanted Golden Apple",
+    },
+    "es": {
+        "cookie": "Galleta", "apple": "Manzana", "melon_slice": "Rodaja de sandía", "dried_kelp": "Algas secas",
+        "bread": "Pan", "baked_potato": "Patata cocida", "pumpkin_pie": "Tarta de calabaza", "cooked_beef": "Filete asado",
+        "cooked_porkchop": "Chuleta de cerdo cocinada", "cooked_chicken": "Pollo asado", "cooked_mutton": "Cordero asado",
+        "cooked_salmon": "Salmón ahumado", "cooked_cod": "Bacalao cocinado", "golden_carrot": "Zanahoria dorada",
+        "golden_apple": "Manzana dorada", "enchanted_golden_apple": "Manzana dorada encantada",
+    },
+}
+_ABILITY_TEXT: Mapping[str, Mapping[str, str]] = {
+    "en": {
+        "guide_title": "Player guide",
+        "abilities": "Abilities",
+        "item.on_use": "Right-click", "item.on_hit": "Hit a mob", "item.on_eat": "Eat it",
+        "block.on_step": "Stand on it", "block.on_use": "Right-click it",
+        "apply_effect.self": "gives you {effect} {level} for {duration}",
+        "apply_effect.target": "gives the mob {effect} {level} for {duration}",
+        "heal.self": "heals you {hearts}", "heal.target": "heals the mob {hearts}",
+        "damage.self": "hurts you {hearts}", "damage.target": "deals {hearts} of extra damage to the mob",
+        "ignite.self": "sets you on fire for {duration}", "ignite.target": "sets the mob on fire for {duration}",
+        "lightning.self": "calls lightning down on you", "lightning.target": "calls lightning down on the mob",
+        "launch.self": "launches you into the air", "launch.target": "launches the mob into the air",
+        "teleport_forward.self": "teleports you {blocks} blocks forward",
+        "chance": " ({percent}% of the time)", "once_a_second": " (once a second)",
+        "heart": "{count} heart", "hearts": "{count} hearts", "seconds": "{count} s", "minutes": "{count} min",
+        "food": "Food: same as {food} (hunger, saturation and effects).",
+        "always_edible": "It can be eaten even when you are not hungry.",
+        "cooldown": "Wait {duration} between uses.",
+    },
+    "es": {
+        "guide_title": "Guía del jugador",
+        "abilities": "Habilidades",
+        "item.on_use": "Clic derecho", "item.on_hit": "Golpear a un mob", "item.on_eat": "Comerlo",
+        "block.on_step": "Ponerse encima", "block.on_use": "Clic derecho sobre el bloque",
+        "apply_effect.self": "te da {effect} {level} durante {duration}",
+        "apply_effect.target": "le da al mob {effect} {level} durante {duration}",
+        "heal.self": "te cura {hearts}", "heal.target": "cura al mob {hearts}",
+        "damage.self": "te hace {hearts} de daño", "damage.target": "hace {hearts} de daño extra al mob",
+        "ignite.self": "te prende fuego durante {duration}", "ignite.target": "prende fuego al mob durante {duration}",
+        "lightning.self": "hace caer un rayo sobre ti", "lightning.target": "hace caer un rayo sobre el mob",
+        "launch.self": "te lanza por los aires", "launch.target": "lanza al mob por los aires",
+        "teleport_forward.self": "te teletransporta {blocks} bloques hacia delante",
+        "chance": " (el {percent} % de las veces)", "once_a_second": " (una vez por segundo)",
+        "heart": "{count} corazón", "hearts": "{count} corazones", "seconds": "{count} s", "minutes": "{count} min",
+        "food": "Comida: igual que {food} (hambre, saturación y efectos).",
+        "always_edible": "Se puede comer aunque no tengas hambre.",
+        "cooldown": "Hay que esperar {duration} entre usos.",
+    },
+}
+_ROMAN = ("I", "II", "III", "IV", "V")
+
+
+def _abilities_section(goal: Mapping[str, Any], language: str) -> str:
+    """What each item and block with behaviors or food does, planned exactly as the contract plans it."""
+    text = _ABILITY_TEXT[language]
+    entries: list[str] = []
+    for owner, key, raw_list in (("item", "item_id", goal.get("items", ())), ("block", "block_id", goal.get("blocks", ()))):
+        for raw in raw_list:
+            if not isinstance(raw, Mapping) or (raw.get("behaviors") is None and (owner == "block" or raw.get("food") is None)):
+                continue
+            try:
+                plan = plan_behaviors(owner, raw.get("behaviors"))
+            except Exception:  # noqa: BLE001 - the resolver already refused such a request
+                continue
+            behaviors = list(plan.behaviors)
+            food = None
+            if owner == "item":
+                wants_food = raw.get("food") is not None or plan.needs_food
+                if raw.get("equipment") is not None:
+                    behaviors = [item for item in behaviors if item["trigger"] != "on_eat"]
+                elif wants_food:
+                    item_id = str(raw[key])
+                    food, _decisions = plan_food(raw.get("food"), item_id, str(raw.get("display_name", item_id)))
+            lines = [_ability_line(owner, behavior, text, language) for behavior in behaviors]
+            if food is not None:
+                food_name = str(food["model"]).split(":", 1)[1]
+                lines.append(text["food"].format(food=_FOOD_NAMES[language].get(food_name, food_name)))
+                if VANILLA_FOODS[food_name].always_edible:
+                    lines.append(text["always_edible"])
+            if owner == "item" and plan.use_cooldown_seconds and any(item["trigger"] == "on_use" for item in behaviors):
+                lines.append(text["cooldown"].format(duration=_duration(plan.use_cooldown_seconds, text, language)))
+            if lines:
+                identifier = str(raw[key])
+                name = raw.get("display_name") or identifier.replace("_", " ").title()
+                entries.append("\n".join([f"### {name}", "", *[f"- {line}" for line in lines], ""]))
+    if not entries:
+        return ""
+    return "\n".join([f"## {text['abilities']}", "", *entries])
+
+
+def _ability_line(owner: str, behavior: Mapping[str, Any], text: Mapping[str, str], language: str) -> str:
+    action = str(behavior["action"])
+    template = text.get(f"{action}.{behavior.get('target', 'self')}") or text[f"{action}.self"]
+    effect = str(behavior.get("effect", "")).split(":", 1)[-1]
+    amount = float(behavior.get("amount", 0)) / 2
+    def number(value: float) -> str:
+        shown = _number(value)
+        return shown.replace(".", ",") if language == "es" else shown
+
+    phrase = template.format(
+        effect=_EFFECT_NAMES[language].get(effect, effect.replace("_", " ").title()),
+        level=_ROMAN[min(len(_ROMAN), max(1, int(behavior.get("level", 1)))) - 1],
+        duration=_duration(float(behavior.get("seconds", 0)), text, language),
+        hearts=text["heart" if amount == 1 else "hearts"].format(count=number(amount)),
+        blocks=number(float(behavior.get("blocks", 0))),
+    )
+    chance = float(behavior.get("chance", 1.0))
+    if chance < 1.0:
+        phrase += text["chance"].format(percent=number(round(chance * 100, 1)))
+    if owner == "block" and behavior["trigger"] == "on_step":
+        phrase += text["once_a_second"]
+    trigger = text[f"{owner}.{behavior['trigger']}"]
+    return f"{trigger}: {phrase}."
+
+
+def _duration(seconds: float, text: Mapping[str, str], language: str) -> str:
+    if seconds >= 60 and seconds % 60 == 0:
+        return text["minutes"].format(count=_number(seconds / 60))
+    shown = _number(seconds)
+    return text["seconds"].format(count=shown.replace(".", ",") if language == "es" else shown)
+
+
+__all__ = [
+    "GUIDE_FILENAME", "GUIDE_MARKER", "delivered_guide", "material_player_guide", "player_guide", "write_player_guide",
+]
