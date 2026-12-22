@@ -116,6 +116,23 @@ _VERTICAL_D_DOMAINS: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
 )
 
 
+_VERTICAL_G_CORE: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
+    ("vertical_g_composition", KnowledgeType.CAPABILITY, ("behavior", "food", "composition")),
+    ("behavior_hooks", KnowledgeType.API, ("hook", "trigger", "override")),
+    ("behavior_actions", KnowledgeType.API, ("action", "effect", "heal", "lightning")),
+    ("item_registration", KnowledgeType.API, ("item", "registry", "register", "creative tab")),
+    ("behavior_platform_api", KnowledgeType.CONCEPT, ("version", "platform", "mappings", "imports")),
+)
+_VERTICAL_G_EXTRA: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
+    ("food_components", KnowledgeType.API, ("food", "consumable", "nutrition")),
+    ("material_block_registration", KnowledgeType.API, ("block", "registry", "register")),
+    ("equipment_platform_api", KnowledgeType.CONCEPT, ("tool", "weapon", "armor", "platform")),
+    ("material_block_assets", KnowledgeType.PATTERN, ("blockstate", "block model", "item definition", "lang")),
+    ("item_assets", KnowledgeType.PATTERN, ("item assets", "item model", "texture", "lang")),
+    ("recipe_ingredients", KnowledgeType.PATTERN, ("ingredient", "vanilla", "cross-item", "reference")),
+)
+
+
 @dataclass(frozen=True, slots=True)
 class PreCodeKnowledgeNeedDeriver:
     """Derive a small, repeatable set of needs from legitimate task signals."""
@@ -139,6 +156,8 @@ class PreCodeKnowledgeNeedDeriver:
         metadata = metadata or {}
         text = " ".join((task_text, *[str(signal) for signal in capability_signals],
                          *[str(value) for value in metadata.values() if isinstance(value, str)])).casefold()
+        if self._is_vertical_g(text):
+            return self._derive_vertical_g(environment, text)
         # Structured verticals (E, D, C) carry unambiguous capability markers and
         # are checked first: a material contract also mentions blocks, BlockItem,
         # recipes and models, which the loose Vertical A wording test would match.
@@ -220,6 +239,35 @@ class PreCodeKnowledgeNeedDeriver:
     @staticmethod
     def _is_vertical_e(text: str) -> bool:
         return bool(re.search(r"fabric\.material_(?:block|data)\b|\"(?:blocks|material_data)\"\s*:", text))
+
+    @staticmethod
+    def _is_vertical_g(text: str) -> bool:
+        return bool(re.search(r"fabric\.(?:behavior|food)\b|\"(?:behaviors|food)\"\s*:", text))
+
+    def _derive_vertical_g(self, environment: KnowledgeEnvironment, text: str) -> PreCodeDerivation:
+        """Behavior domains first, then what the same request also needs (food, blocks, equipment), up to eight."""
+        triggers = sorted(set(re.findall(r'"trigger"\s*:\s*"(on_[a-z]+)"', text)))
+        actions = sorted(set(re.findall(r'"action"\s*:\s*"([a-z_]+)"', text)))
+        vanilla = sorted(set(re.findall(r'"vanilla_block"\s*:\s*"([a-z_]+)"', text)))
+        wanted = {
+            "food_components": bool(re.search(r"fabric\.food\b|\"food\"\s*:|on_eat", text)),
+            "material_block_registration": self._is_vertical_e(text),
+            "material_block_assets": self._is_vertical_e(text),
+            "equipment_platform_api": self._is_vertical_c(text),
+        }
+        domains = list(_VERTICAL_G_CORE)
+        for domain, kind, hints in _VERTICAL_G_EXTRA:
+            if len(domains) == self.max_needs:
+                break
+            if wanted.get(domain, True):
+                domains.append((domain, kind, hints))
+        extra = {
+            "behavior_hooks": tuple(f"trigger:{trigger}" for trigger in triggers),
+            "behavior_actions": tuple(f"action:{action}" for action in actions),
+            "material_block_registration": tuple(f"vanilla:{block}" for block in vanilla),
+        }
+        domains = [(domain, kind, (*hints, *extra.get(domain, ()))) for domain, kind, hints in domains]
+        return self._derive_domains(environment, "vertical-g", "Vertical G", tuple(domains[: self.max_needs]))
 
     @staticmethod
     def _is_vertical_d(text: str) -> bool:

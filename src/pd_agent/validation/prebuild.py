@@ -587,6 +587,8 @@ def _vertical_g_behavior_violations(root: Path, spec: Mapping[str, Any], resourc
         return [_profile_violation("VERTICAL_G_SOURCE_MISSING", relative, f"create {class_name} extending the vanilla {base} class with the behavior hooks", observed={"path": relative, "present": False})]
     code = _JAVA_COMMENTS.sub("", text)
     violations: list[ValidationViolation] = []
+    cooldown = spec.get("use_cooldown_seconds")
+    has_cooldown = isinstance(cooldown, (int, float)) and not isinstance(cooldown, bool)
     for trigger in dict.fromkeys(str(item.get("trigger")) for item in behaviors if isinstance(item, Mapping)):
         hook = profile.hooks.get((str(owner), trigger))
         if hook is None:
@@ -594,7 +596,8 @@ def _vertical_g_behavior_violations(root: Path, spec: Mapping[str, Any], resourc
         if not re.search(rf"(?:public|protected)\s+[\w.<>\[\]]+\s+{hook}\s*\(", code):
             violations.append(_profile_violation(
                 "VERTICAL_G_HOOK_MISSING", relative,
-                f"override {hook}(...) of the vanilla {base} class in {class_name} for {trigger}",
+                f"override {hook}(...) of the vanilla {base} class in {class_name} for {trigger}:\n"
+                + profile.render_hook(str(owner), trigger, [item for item in behaviors if isinstance(item, Mapping)], float(cooldown) if has_cooldown else None),
                 observed={"trigger": trigger}, expected=hook,
             ))
         elif trigger == "on_eat" and not re.search(rf"\bsuper\s*\.\s*{hook}\s*\(", code):
@@ -623,8 +626,6 @@ def _vertical_g_behavior_violations(root: Path, spec: Mapping[str, Any], resourc
                 f"{action} happens with chance {item.get('chance')}; roll it with the world or entity getRandom()",
                 expected=item.get("chance"),
             ))
-    cooldown = spec.get("use_cooldown_seconds")
-    has_cooldown = isinstance(cooldown, (int, float)) and not isinstance(cooldown, bool)
     if owner == "item" and has_cooldown and not _mentions(code, profile.cooldown_call):
         violations.append(_profile_violation(
             "VERTICAL_G_COOLDOWN_MISSING", relative,

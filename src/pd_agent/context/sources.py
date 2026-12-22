@@ -399,4 +399,43 @@ def _contract_targets_summary(contract: Any) -> str:
         lines.append("PD Agent already wrote these data files from the vanilla model; never edit or delete them: " + ", ".join(sorted(set(written))))
     if tabs:
         lines.append("Creative tab of each item: " + ", ".join(f"{item_id} -> {tab}" for item_id, tab in sorted(tabs.items())))
+    lines.extend(_behavior_code_lines(contract))
     return "\n".join(lines)
+
+
+def _behavior_code_lines(contract: Any) -> list[str]:
+    """Exact Vertical G code: the overriding method per behavior owner and the food settings call."""
+    # Imported lazily: pd_agent.fabric imports the context package through orchestration.
+    from pd_agent.fabric.behaviors import BEHAVIOR_API_PROFILES
+
+    lines: list[str] = []
+    imports: tuple[str, ...] = ()
+    for requirement in contract.validation_requirements:
+        spec = requirement.spec
+        profile = BEHAVIOR_API_PROFILES.get(str(spec.get("api_profile")))
+        if profile is None or spec.get("profile") not in {"vertical_g_food_v1", "vertical_g_behavior_v1"}:
+            continue
+        imports = profile.imports
+        if spec.get("profile") == "vertical_g_food_v1" and isinstance(spec.get("model"), str):
+            lines.append(
+                f"{spec.get('item_id')} is food: in {spec.get('source_path')} its item settings call "
+                f"{profile.food_call(spec['model'])} (copies the vanilla food exactly)."
+            )
+        if spec.get("profile") != "vertical_g_behavior_v1" or not isinstance(spec.get("behaviors"), list) or not spec["behaviors"]:
+            continue
+        owner = str(spec.get("owner"))
+        path = str(spec.get("source_path"))
+        class_name = path.rsplit("/", 1)[-1].removesuffix(".java")
+        base = "Item" if owner == "item" else "Block"
+        cooldown = spec.get("use_cooldown_seconds")
+        cooldown = float(cooldown) if isinstance(cooldown, (int, float)) and not isinstance(cooldown, bool) else None
+        lines.append(
+            f"{spec.get('owner_id')} has behaviors: {class_name} extends the vanilla {base} class (or the {base} subclass it already "
+            f"needs), is registered as new {class_name}(...), and contains exactly these methods:"
+        )
+        for trigger in dict.fromkeys(str(item.get("trigger")) for item in spec["behaviors"] if isinstance(item, Mapping)):
+            if (owner, trigger) in profile.hook_templates:
+                lines.append(profile.render_hook(owner, trigger, spec["behaviors"], cooldown))
+    if lines:
+        lines.append("Imports the behavior code may need: " + ", ".join(imports))
+    return lines

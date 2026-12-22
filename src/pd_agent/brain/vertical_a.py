@@ -84,11 +84,19 @@ _VERTICAL_E_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
     ("material_world_generation", "material world generation", KnowledgeType.API, "The ore spawns like its vanilla model: PD Agent already wrote the model's configured and placed features under data/<namespace>/worldgen. In the contract world generation class, a static register() called from onInitialize adds every placed feature of the contract spec to the model's biomes with add_feature; the features list and biome selector come from the contract spec."),
     ("material_block_assets", "material block assets", KnowledgeType.PATTERN, "Each block needs blockstates/<id>.json {\"variants\": {\"\": {\"model\": \"<namespace>:block/<id>\"}}}, models/block/<id>.json {\"parent\": \"minecraft:block/cube_all\", \"textures\": {\"all\": \"<texture_reference>\"}}, the item definition items/<id>.json {\"model\": {\"type\": \"minecraft:model\", \"model\": \"<namespace>:block/<id>\"}} and the language entry block.<namespace>.<id>."),
 )
+_VERTICAL_G_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
+    ("vertical_g_composition", "behaviors and food", KnowledgeType.CAPABILITY, "A behavior is one trigger plus one action with fixed values from the contract spec. The item or block keeps its normal registration but is constructed as its own class (new <Class>(...)) that overrides the vanilla hook of each trigger and runs the actions there, on the server only. A food item copies a vanilla food with one settings call. Never invent other behaviors or change the values; the contract targets list the exact methods to paste."),
+    ("behavior_hooks", "behavior hooks", KnowledgeType.API, "Each trigger is one overridden vanilla method: item use, item hit, item eaten, block stepped on, block used. Paste the hook template of the platform and put the actions where <BODY> is; inside it a server world variable named server is in scope. Eating must return the super call so the food is still eaten; stepping acts once a second."),
+    ("behavior_actions", "behavior actions", KnowledgeType.API, "Each action is a short statement on one entity: <E> is the entity variable of the hook (self or target), <N> the value from the spec (effect ticks are seconds x 20, amplifier is level - 1). A hit chance below 1 wraps the action in the random roll template."),
+    ("food_components", "food components", KnowledgeType.API, "A food item copies its vanilla model: the item settings call .food(<vanilla food>) and, for golden apples and dried kelp, also the vanilla consumable. Do not build custom food values. Extra effects on eating go in the eating hook."),
+    ("behavior_platform_api", "behavior platform api", KnowledgeType.CONCEPT, "Behavior code must use the exact names and imports of the resolved platform; names of the other mappings fail the build or PRE_BUILD."),
+)
+_VERTICAL_G_KEYS = frozenset(item[0] for item in _VERTICAL_G_DOMAINS)
 _VERTICAL_C_KEYS = frozenset(item[0] for item in _VERTICAL_C_DOMAINS)
 _VERTICAL_E_KEYS = frozenset(item[0] for item in _VERTICAL_E_DOMAINS)
 _VERTICAL_D_KEYS = frozenset(item[0] for item in _VERTICAL_D_DOMAINS)
 _VERTICAL_B_KEYS = frozenset(item[0] for item in _DOMAINS[8:])
-_ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS, *_VERTICAL_D_DOMAINS, *_VERTICAL_E_DOMAINS)
+_ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS, *_VERTICAL_D_DOMAINS, *_VERTICAL_E_DOMAINS, *_VERTICAL_G_DOMAINS)
 
 
 # Registration verified by real builds and runtime harness runs on each platform.
@@ -232,6 +240,37 @@ def _material_world_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
     }
 
 
+def _behavior_api(environment: KnowledgeEnvironment, domain: str, hints: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Exact per-platform behavior templates from the single Fabric table; `trigger:` and `action:` hints narrow them."""
+    # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
+    from pd_agent.fabric.behaviors import BEHAVIOR_API_PROFILES, VANILLA_FOODS, _HOOK_VARIABLES
+
+    profile = BEHAVIOR_API_PROFILES["yarn_1_21_11" if environment.mappings_namespace == "yarn" else "mojang_26_2"]
+    triggers = {hint.removeprefix("trigger:") for hint in hints if hint.startswith("trigger:")}
+    actions = {hint.removeprefix("action:") for hint in hints if hint.startswith("action:")}
+    api: dict[str, Any] = {"api_profile": profile.api_profile}
+    if domain == "behavior_hooks":
+        api["hooks"] = {
+            f"{owner} {trigger}": template for (owner, trigger), template in profile.hook_templates.items()
+            if not triggers or trigger in triggers
+        }
+        api["entity_variables"] = {
+            f"{owner} {trigger}": dict(names) for (owner, trigger), names in _HOOK_VARIABLES.items()
+            if not triggers or trigger in triggers
+        }
+    elif domain == "behavior_actions":
+        api["actions"] = {name: code for name, code in profile.action_templates.items() if not actions or name in actions}
+        api["chance"] = profile.chance_template
+        api["effect_constant_example"] = profile.effect_constant("minecraft:night_vision")
+    elif domain == "food_components":
+        api["food_calls"] = {name: profile.food_call(name) for name in VANILLA_FOODS}
+    elif domain == "behavior_platform_api":
+        api["imports"] = list(profile.imports)
+        api["names_of_the_other_mappings"] = list(profile.foreign_names)
+        api["velocity_sync_field"] = profile.velocity_flag
+    return api
+
+
 @dataclass(slots=True)
 class FabricVerticalAKnowledgeSource:
     """Serve only generic Vertical A facts for explicitly supported environments."""
@@ -283,6 +322,8 @@ class FabricVerticalAKnowledgeSource:
             content["api"] = _material_block_api(need.environment, tuple(need.hints))
         if key == "material_world_generation":
             content["api"] = _material_world_api(need.environment)
+        if key in _VERTICAL_G_KEYS and key != "vertical_g_composition":
+            content["api"] = _behavior_api(need.environment, key, tuple(need.hints))
         provenance = KnowledgeProvenance(
             source_id=self.source_id,
             source_kind=self.source_kind,
@@ -303,7 +344,8 @@ class FabricVerticalAKnowledgeSource:
             metadata={
                 "record_identity": hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest(),
                 "capability": (
-                    "vertical_e" if key in _VERTICAL_E_KEYS
+                    "vertical_g" if key in _VERTICAL_G_KEYS
+                    else "vertical_e" if key in _VERTICAL_E_KEYS
                     else "vertical_d" if key in _VERTICAL_D_KEYS
                     else "vertical_c" if key in _VERTICAL_C_KEYS
                     else "vertical_b" if key in _VERTICAL_B_KEYS else "vertical_a"

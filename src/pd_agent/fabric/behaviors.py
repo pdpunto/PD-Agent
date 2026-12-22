@@ -330,6 +330,44 @@ class BehaviorApiProfile:
     consumables: Mapping[str, str]
     # Names that only exist on the other platform's mappings.
     foreign_names: tuple[str, ...]
+    # (owner, trigger) -> whole overriding method; <BODY> receives the actions
+    # and a server world variable named `server` is in scope there.
+    hook_templates: Mapping[tuple[str, str], str] = field(default_factory=dict)
+    # action -> statements; <E> is the entity acted on, <N> the action value.
+    action_templates: Mapping[str, str] = field(default_factory=dict)
+    chance_template: str = ""
+    imports: tuple[str, ...] = ()
+
+    def render_action(self, behavior: Mapping[str, Any], entity: str) -> str:
+        action = str(behavior["action"])
+        value = {
+            "apply_effect": f"{self.effect_constant(str(behavior.get('effect', 'speed')))}, "
+                            f"{int(behavior.get('seconds', 10)) * 20}, {int(behavior.get('level', 1)) - 1}",
+            "heal": f"{float(behavior.get('amount', 4)):g}F",
+            "damage": f"{float(behavior.get('amount', 4)):g}F",
+            "ignite": f"{float(behavior.get('seconds', 4)):g}F",
+            "launch": f"{float(behavior.get('strength', 1.0))}",
+            "teleport_forward": str(int(behavior.get("blocks", 8))),
+        }.get(action, "")
+        code = self.action_templates[action].replace("<E>", entity).replace("<N>", value)
+        chance = behavior.get("chance")
+        if isinstance(chance, (int, float)) and chance < 1.0:
+            code = self.chance_template.replace("<CHANCE>", f"{float(chance):g}F").replace("<BODY>", code)
+        return "{ " + code + " }"
+
+    def render_hook(
+        self, owner: str, trigger: str, behaviors: Any, cooldown_seconds: float | None = None,
+    ) -> str:
+        """The whole overriding method that runs every behavior of one trigger."""
+        template = self.hook_templates[(owner, trigger)]
+        statements = []
+        for behavior in behaviors:
+            if behavior.get("trigger") != trigger:
+                continue
+            entity = _HOOK_VARIABLES[(owner, trigger)]["target" if behavior.get("target") == "target" else "self"]
+            statements.append(self.render_action(behavior, entity))
+        ticks = int(round((cooldown_seconds or DEFAULT_USE_COOLDOWN_SECONDS) * 20))
+        return template.replace("<BODY>", "\n        ".join(statements)).replace("<COOLDOWN_TICKS>", str(ticks))
 
     def effect_constant(self, effect: str) -> str:
         return f"{self.effect_class}.{effect.split(':', 1)[-1].upper()}"
@@ -343,6 +381,135 @@ class BehaviorApiProfile:
             return f".food({food})"
         return f".food({food}, {self.consumable_class}.{consumable})"
 
+
+# Entity variables in scope in each hook template.
+_HOOK_VARIABLES: Mapping[tuple[str, str], Mapping[str, str]] = {
+    ("item", "on_use"): {"self": "user", "target": "user"},
+    ("item", "on_hit"): {"self": "attacker", "target": "target"},
+    ("item", "on_eat"): {"self": "user", "target": "user"},
+    ("block", "on_step"): {"self": "living", "target": "living"},
+    ("block", "on_use"): {"self": "player", "target": "player"},
+}
+
+_YARN_HOOKS: Mapping[tuple[str, str], str] = {
+    ("item", "on_use"): """@Override
+public ActionResult use(World world, PlayerEntity user, Hand hand) {
+    ItemStack stack = user.getStackInHand(hand);
+    if (world instanceof ServerWorld server) {
+        <BODY>
+        user.getItemCooldownManager().set(stack, <COOLDOWN_TICKS>);
+        if (stack.isDamageable()) stack.damage(1, user, hand);
+    }
+    return ActionResult.SUCCESS;
+}""",
+    ("item", "on_hit"): """@Override
+public void postHit(ItemStack stack, LivingEntity target, LivingEntity attacker) {
+    if (target.getEntityWorld() instanceof ServerWorld server) {
+        <BODY>
+    }
+    super.postHit(stack, target, attacker);
+}""",
+    ("item", "on_eat"): """@Override
+public ItemStack finishUsing(ItemStack stack, World world, LivingEntity user) {
+    if (world instanceof ServerWorld server) {
+        <BODY>
+    }
+    return super.finishUsing(stack, world, user);
+}""",
+    ("block", "on_step"): """@Override
+public void onSteppedOn(World world, BlockPos pos, BlockState state, Entity entity) {
+    // Once a second while an entity stands on the block.
+    if (world instanceof ServerWorld server && entity instanceof LivingEntity living && server.getTime() % 20 == 0) {
+        <BODY>
+    }
+    super.onSteppedOn(world, pos, state, entity);
+}""",
+    ("block", "on_use"): """@Override
+protected ActionResult onUse(BlockState state, World world, BlockPos pos, PlayerEntity player, BlockHitResult hit) {
+    if (world instanceof ServerWorld server) {
+        <BODY>
+    }
+    return ActionResult.SUCCESS;
+}""",
+}
+
+_YARN_ACTIONS: Mapping[str, str] = {
+    "apply_effect": "<E>.addStatusEffect(new StatusEffectInstance(<N>));",
+    "heal": "<E>.heal(<N>);",
+    "damage": "<E>.damage(server, server.getDamageSources().magic(), <N>);",
+    "ignite": "<E>.setOnFireFor(<N>);",
+    "lightning": (
+        "LightningEntity bolt = EntityType.LIGHTNING_BOLT.create(server, SpawnReason.TRIGGERED); "
+        "if (bolt != null) { bolt.refreshPositionAfterTeleport(<E>.getEntityPos()); server.spawnEntity(bolt); }"
+    ),
+    "launch": "<E>.addVelocity(0.0, <N>, 0.0); <E>.knockedBack = true;",
+    "teleport_forward": (
+        "Vec3d look = <E>.getRotationVector(); Vec3d flat = new Vec3d(look.x, 0.0, look.z).normalize(); "
+        "for (int distance = <N>; distance >= 1; distance--) { "
+        "Vec3d spot = <E>.getEntityPos().add(flat.multiply(distance)); BlockPos feet = BlockPos.ofFloored(spot); "
+        "if (server.isAir(feet) && server.isAir(feet.up())) { <E>.requestTeleport(spot.x, feet.getY(), spot.z); break; } }"
+    ),
+}
+
+_MOJANG_HOOKS: Mapping[tuple[str, str], str] = {
+    ("item", "on_use"): """@Override
+public InteractionResult use(Level world, Player user, InteractionHand hand) {
+    ItemStack stack = user.getItemInHand(hand);
+    if (world instanceof ServerLevel server) {
+        <BODY>
+        user.getCooldowns().addCooldown(stack, <COOLDOWN_TICKS>);
+        if (stack.isDamageableItem()) stack.hurtAndBreak(1, user, hand);
+    }
+    return InteractionResult.SUCCESS;
+}""",
+    ("item", "on_hit"): """@Override
+public void hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
+    if (target.level() instanceof ServerLevel server) {
+        <BODY>
+    }
+    super.hurtEnemy(stack, target, attacker);
+}""",
+    ("item", "on_eat"): """@Override
+public ItemStack finishUsingItem(ItemStack stack, Level world, LivingEntity user) {
+    if (world instanceof ServerLevel server) {
+        <BODY>
+    }
+    return super.finishUsingItem(stack, world, user);
+}""",
+    ("block", "on_step"): """@Override
+public void stepOn(Level world, BlockPos pos, BlockState state, Entity entity) {
+    // Once a second while an entity stands on the block.
+    if (world instanceof ServerLevel server && entity instanceof LivingEntity living && server.getGameTime() % 20 == 0) {
+        <BODY>
+    }
+    super.stepOn(world, pos, state, entity);
+}""",
+    ("block", "on_use"): """@Override
+protected InteractionResult useWithoutItem(BlockState state, Level world, BlockPos pos, Player player, BlockHitResult hit) {
+    if (world instanceof ServerLevel server) {
+        <BODY>
+    }
+    return InteractionResult.SUCCESS;
+}""",
+}
+
+_MOJANG_ACTIONS: Mapping[str, str] = {
+    "apply_effect": "<E>.addEffect(new MobEffectInstance(<N>));",
+    "heal": "<E>.heal(<N>);",
+    "damage": "<E>.hurtServer(server, server.damageSources().magic(), <N>);",
+    "ignite": "<E>.igniteForSeconds(<N>);",
+    "lightning": (
+        "LightningBolt bolt = EntityTypes.LIGHTNING_BOLT.create(server, EntitySpawnReason.TRIGGERED); "
+        "if (bolt != null) { bolt.snapTo(<E>.position()); server.addFreshEntity(bolt); }"
+    ),
+    "launch": "<E>.push(0.0, <N>, 0.0); <E>.hurtMarked = true;",
+    "teleport_forward": (
+        "Vec3 look = <E>.getLookAngle(); Vec3 flat = new Vec3(look.x, 0.0, look.z).normalize(); "
+        "for (int distance = <N>; distance >= 1; distance--) { "
+        "Vec3 spot = <E>.position().add(flat.scale(distance)); BlockPos feet = BlockPos.containing(spot); "
+        "if (server.isEmptyBlock(feet) && server.isEmptyBlock(feet.above())) { <E>.teleportTo(spot.x, feet.getY(), spot.z); break; } }"
+    ),
+}
 
 BEHAVIOR_API_PROFILES: Mapping[str, BehaviorApiProfile] = {
     "yarn_1_21_11": BehaviorApiProfile(
@@ -376,6 +543,20 @@ BEHAVIOR_API_PROFILES: Mapping[str, BehaviorApiProfile] = {
             "MobEffects", "MobEffectInstance", "hurtEnemy", "stepOn", "finishUsingItem", "useWithoutItem",
             "getCooldowns", "igniteForSeconds", "hurtServer", "Foods", "Consumables",
         ),
+        hook_templates=_YARN_HOOKS,
+        action_templates=_YARN_ACTIONS,
+        chance_template="if (server.getRandom().nextFloat() < <CHANCE>) { <BODY> }",
+        imports=(
+            "net.minecraft.block.AbstractBlock", "net.minecraft.block.Block", "net.minecraft.block.BlockState",
+            "net.minecraft.component.type.ConsumableComponents", "net.minecraft.component.type.FoodComponents",
+            "net.minecraft.entity.Entity", "net.minecraft.entity.EntityType", "net.minecraft.entity.LightningEntity",
+            "net.minecraft.entity.LivingEntity", "net.minecraft.entity.SpawnReason",
+            "net.minecraft.entity.effect.StatusEffectInstance", "net.minecraft.entity.effect.StatusEffects",
+            "net.minecraft.entity.player.PlayerEntity", "net.minecraft.item.Item", "net.minecraft.item.ItemStack",
+            "net.minecraft.server.world.ServerWorld", "net.minecraft.util.ActionResult", "net.minecraft.util.Hand",
+            "net.minecraft.util.hit.BlockHitResult", "net.minecraft.util.math.BlockPos", "net.minecraft.util.math.Vec3d",
+            "net.minecraft.world.World",
+        ),
     ),
     "mojang_26_2": BehaviorApiProfile(
         api_profile="mojang_26_2",
@@ -407,6 +588,21 @@ BEHAVIOR_API_PROFILES: Mapping[str, BehaviorApiProfile] = {
         foreign_names=(
             "StatusEffects", "StatusEffectInstance", "postHit", "onSteppedOn", "finishUsing",
             "getItemCooldownManager", "setOnFireFor", "addStatusEffect", "FoodComponents", "ConsumableComponents",
+        ),
+        hook_templates=_MOJANG_HOOKS,
+        action_templates=_MOJANG_ACTIONS,
+        chance_template="if (server.getRandom().nextFloat() < <CHANCE>) { <BODY> }",
+        imports=(
+            "net.minecraft.core.BlockPos", "net.minecraft.server.level.ServerLevel", "net.minecraft.world.InteractionHand",
+            "net.minecraft.world.InteractionResult", "net.minecraft.world.effect.MobEffectInstance",
+            "net.minecraft.world.effect.MobEffects", "net.minecraft.world.entity.Entity",
+            "net.minecraft.world.entity.EntitySpawnReason", "net.minecraft.world.entity.EntityTypes",
+            "net.minecraft.world.entity.LightningBolt", "net.minecraft.world.entity.LivingEntity",
+            "net.minecraft.world.entity.player.Player", "net.minecraft.world.food.Foods", "net.minecraft.world.item.Item",
+            "net.minecraft.world.item.ItemStack", "net.minecraft.world.item.component.Consumables",
+            "net.minecraft.world.level.Level", "net.minecraft.world.level.block.Block",
+            "net.minecraft.world.level.block.state.BlockBehaviour", "net.minecraft.world.level.block.state.BlockState",
+            "net.minecraft.world.phys.BlockHitResult", "net.minecraft.world.phys.Vec3",
         ),
     ),
 }

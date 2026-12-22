@@ -49,6 +49,7 @@ Rules:
 - `on_use` on an item always has a cooldown (default 1 s, up to 60 s) and a
   durability cost of 1 when the item has durability.
 - Up to 3 behaviors per item or block.
+- `on_step` acts at most once a second while an entity stands on the block.
 
 PD Agent fills every missing parameter with a balanced default
 (`lightning` on hit: 25 % chance unless the request says always; effects:
@@ -153,7 +154,7 @@ for food, the hunger it restores and its effects.
 | G1 | This RFC |
 | G2 | Behavior vocabulary, defaults and bounds; `fabric.behavior` and `fabric.food` capabilities; resolver keys `behaviors` and `food`; vanilla food reader (both jars). Done: `fabric/behaviors.py` normalizes behaviors (defaults, clamping, drops recorded in `decisions`) and picks the food model from the name. Food values and effects were read with javap and are identical on both jars. Food items go to the new `food_and_drinks` tab. Blocks gain the `plain` role (stone-like full cubes), whose self-drop loot table and pickaxe tag PD Agent writes |
 | G3 | PRE_BUILD `vertical_g_behavior_v1`. Done: `vertical_g_behavior_v1` checks per behavior the hook override, the action call and the effect constant, `getRandom` for a hit chance, the cooldown call for item use, `super` in the eating hook, that the class is registered (`new Class(`), and no names of the other mappings. `vertical_g_food_v1` checks that the settings copy the vanilla food and consumable constants. Per-platform names live in `BEHAVIOR_API_PROFILES` and were verified with javap on both jars (in Yarn 1.21.11 the velocity sync flag is `knockedBack`, in Mojang `hurtMarked`). Plain blocks report missing PD Agent data files |
-| G4 | Brain domains: per-platform snippets for each hook and action, verified with `javap` on both jars |
+| G4 | Brain domains: per-platform snippets for each hook and action, verified with `javap` on both jars. Done: `BEHAVIOR_API_PROFILES` holds hook and action templates; `render_hook` writes the whole overriding method of one owner and trigger. The contract targets give Codex that exact method per item or block and the exact food call, and PRE_BUILD repeats it when the hook is missing. Vertical G is detected before the other verticals and serves up to eight domains (hooks, actions, item registration, platform, then food, blocks or equipment as the request needs). A unit test compiles every rendered hook and action with javac against the 1.21.11 and 26.2 game jars (skipped where the jars are absent). On 26.2 the lightning bolt type is `EntityTypes.LIGHTNING_BOLT` |
 | G5 | Runtime contract `BEHAVIOR_SEMANTICS`, runner, both harness probes with `FakePlayer`; live probe with a hand-written mod on both platforms |
 | G6 | Player guide "Abilities" section |
 | G7 | Offline chain test, Codex E2E on both platforms, manual in-game test (hit a mob with the thunder sword, eat the pie, stand on the pad) |
