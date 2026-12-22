@@ -25,7 +25,8 @@ WEAPON_SUBTYPES = ("sword",)
 ARMOR_SLOTS = ("helmet", "chestplate", "leggings", "boots")
 TOOL_MATERIALS = ("wood", "stone", "copper", "iron", "gold", "diamond", "netherite")
 ARMOR_MATERIALS = ("leather", "copper", "chain", "iron", "gold", "diamond", "netherite")
-ATTACK_DAMAGE_RANGE = (0.0, 64.0)
+# Bonus over the tier; vanilla hoes go down to -4.0 (netherite).
+ATTACK_DAMAGE_RANGE = (-4.0, 64.0)
 ATTACK_SPEED_RANGE = (-4.0, 4.0)
 
 # Vanilla blocks inside each subtype's mineable tag on both platforms.

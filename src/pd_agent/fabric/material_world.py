@@ -84,7 +84,9 @@ def placed_feature_ids(model: MaterialModel, material_id: str) -> tuple[str, ...
     return tuple(feature.replace(f"ore_{model.name}", f"ore_{material_id}", 1) for feature in model.placed_features)
 
 
-def predictable_material_files(model: MaterialModel, namespace: str, material_id: str) -> dict[str, tuple[str, ...]]:
+def predictable_material_files(
+    model: MaterialModel, namespace: str, material_id: str, equipment: tuple[str, ...] = (),
+) -> dict[str, tuple[str, ...]]:
     """Data files and recipe ids every model yields, named as the renamer names them."""
     names = material_names(model, material_id)
     data = f"src/main/resources/data/{namespace}"
@@ -96,6 +98,7 @@ def predictable_material_files(model: MaterialModel, namespace: str, material_id
         "recipe_ids": (
             *(f"{names['material']}_from_{process}_{source}" for process in ("smelting", "blasting") for source in sources),
             names["block"],
+            *(f"{material_id}_{piece}" for piece in equipment),
         ),
     }
 

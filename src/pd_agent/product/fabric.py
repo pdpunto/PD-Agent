@@ -40,6 +40,8 @@ from pd_agent.fabric.material_world import (
     predictable_material_files,
 )
 from pd_agent.fabric.equipment import EQUIPMENT_CAPABILITIES, equipment_api_profile_for_platform
+from pd_agent.fabric.material_expansion import MaterialExpansionError, expand_material
+from pd_agent.fabric.vanilla_data import EQUIPMENT_PIECES
 from pd_agent.fabric.planning import CapabilityPlanner, FabricContractContext, expand_plan_to_contract
 from pd_agent.fabric.registry import foundation_capability_registry
 from pd_agent.project import ProjectInspectionStatus, ProjectSnapshot
@@ -529,10 +531,15 @@ class ProductFabricTaskContractResolver:
         try:
             model = material_model(raw["model"])
             api = material_world_api_profile_for_platform(profile.platform_id)
-            files = predictable_material_files(model, target_mod_id, raw["material_id"])
+            equipment = tuple(raw.get("equipment", ()))
+            unknown = set(equipment) - set(EQUIPMENT_PIECES)
+            if unknown:
+                raise ValueError(f"equipment piece must be one of: {', '.join(EQUIPMENT_PIECES)}")
+            files = predictable_material_files(model, target_mod_id, raw["material_id"], equipment)
         except (CapabilityModelError, ValueError) as exc:
             raise ProductFabricTaskContractError(str(exc), code="INVALID_MATERIAL_DATA") from exc
         material_id = raw["material_id"]
+        decision = raw.get("decision")
         return CapabilityCandidate(
             definition_id="fabric.material_data",
             declaration_key=key,
@@ -546,6 +553,8 @@ class ProductFabricTaskContractResolver:
                 "placed_features": list(placed_feature_ids(model, material_id)),
                 "data_files": [*files["placed_features"], *files["loot_tables"]],
                 "recipe_ids": list(files["recipe_ids"]),
+                "equipment": list(equipment),
+                **({"material_decision": dict(decision)} if isinstance(decision, Mapping) else {}),
             },
         )
 
@@ -942,8 +951,10 @@ class ProductFabricTaskContractResolver:
             value = json.loads(request)
         except (TypeError, ValueError, json.JSONDecodeError):
             return None
-        if not isinstance(value, Mapping) or not {"items", "entities", "blocks", "material_data"} & set(value):
+        if not isinstance(value, Mapping) or not {"items", "entities", "blocks", "material_data", "material"} & set(value):
             return None
+        if "material" in value:
+            value = _with_material_expansion(value)
         items = value.get("items", ())
         recipes = value.get("recipes", ())
         entities = value.get("entities", ())
@@ -1066,6 +1077,33 @@ class ProductFabricTaskContractResolver:
                 "phase": "RUNTIME",
             },
         ]
+
+def _with_material_expansion(value: Mapping[str, Any]) -> dict[str, Any]:
+    """A `material` request becomes the items, blocks and data needed to reach it in survival.
+
+    PD Agent picks the vanilla model itself; the choice travels in the
+    material data spec for the run report and is never shown to the user.
+    """
+    material = value["material"]
+    if not isinstance(material, Mapping):
+        raise ProductFabricTaskContractError("material request must be an object", code="INVALID_VERTICAL_E_REQUEST")
+    try:
+        expansion = expand_material(material)
+    except (MaterialExpansionError, ValueError) as exc:
+        raise ProductFabricTaskContractError(str(exc), code="INVALID_VERTICAL_E_REQUEST") from exc
+
+    def listed(key: str) -> list[Any]:
+        extra = value.get(key, ())
+        return list((extra,) if isinstance(extra, Mapping) else extra)
+
+    data = [{**raw, "decision": expansion.decision.to_dict()} for raw in expansion.material_data]
+    return {
+        **{key: item for key, item in value.items() if key != "material"},
+        "items": [*expansion.items, *listed("items")],
+        "blocks": [*expansion.blocks, *listed("blocks")],
+        "material_data": [*data, *listed("material_data")],
+    }
+
 
 def _java_class_name(identifier: str) -> str:
     return "".join(part.capitalize() for part in identifier.split("_"))
@@ -1226,7 +1264,10 @@ class FabricProductExecutionRunner:
         platform = getattr(contract, "environment_constraints", None)
         jars = find_vanilla_jars(str(getattr(platform, "minecraft_version", "") or ""), self._vanilla_search_roots())
         for spec in specs:
-            files = vanilla_material_data(str(spec["model"]), str(spec["namespace"]), str(spec["material_id"]), jars)
+            files = vanilla_material_data(
+                str(spec["model"]), str(spec["namespace"]), str(spec["material_id"]), jars,
+                tuple(spec.get("equipment") or ()),
+            )
             materialize_vanilla_data(_merge_shared_tags(files, snapshot.project_root), snapshot.project_root)
 
     def _prepare_derived_textures(self, contract: FabricTaskContract, snapshot: Any) -> None:

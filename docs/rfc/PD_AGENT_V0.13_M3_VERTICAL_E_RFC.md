@@ -126,7 +126,7 @@ written by the model, and uses the language of the request.
 | E2 | Vanilla data reader: read and rename model files from the jar on both platforms |
 | E3 | `fabric.ore_block` and `fabric.storage_block`: resolver, PRE_BUILD, Brain |
 | E4 | `fabric.ore_feature` and `fabric.smelting`: resolver, PRE_BUILD, Brain |
-| E5 | Material expander: PD Agent silently chooses kind and model (table, then provider), records the choice in the run report, and expands one `material` request into the full composition |
+| E5 | Material expander: PD Agent silently chooses kind and model (table, then provider), records the choice in the run report, and expands one `material` request into the full composition. Done: `fabric/material_expansion.py` (known-material table, then a name heuristic: `-ium`/`-ite` read as metals, the rest as gems; a provider fallback is deferred). The choice and tint travel in the `fabric.material_data` spec as `material_decision`. Gems get diamond equipment and metals their own tier, with the vanilla attack values per piece; equipment recipes are copied from the tier's vanilla recipes with the material swapped, so shapes stay vanilla |
 | E6 | Runtime probes: blocks, loot, tags, feature registered and placed in the biome |
 | E6b | Player guide: README.md generated from the contract and the copied data, delivered with the jar |
 | E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it with and without Silk Touch, smelt, craft) |

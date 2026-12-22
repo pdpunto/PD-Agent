@@ -80,6 +80,24 @@ MATERIAL_MODELS: Mapping[str, MaterialModel] = {
 }
 DEFAULT_MODELS: Mapping[str, str] = {"gem": "diamond", "metal": "iron"}
 
+# Equipment pieces a material gets, in vanilla order; every vanilla tier has all of them.
+TOOL_PIECES = ("pickaxe", "axe", "shovel", "hoe")
+WEAPON_PIECES = ("sword",)
+ARMOR_PIECES = ("helmet", "chestplate", "leggings", "boots")
+EQUIPMENT_PIECES = (*TOOL_PIECES, *WEAPON_PIECES, *ARMOR_PIECES)
+# Vanilla material item of each equipment tier (the X in its recipes).
+_EQUIPMENT_MATERIAL_ITEMS = {"diamond": "diamond", "iron": "iron_ingot", "gold": "gold_ingot", "copper": "copper_ingot"}
+
+
+def equipment_base(model: MaterialModel) -> str:
+    """Vanilla equipment tier a material copies: gems are diamond-like, metals their own."""
+    return model.name if model.name in _EQUIPMENT_MATERIAL_ITEMS else "diamond"
+
+
+def vanilla_equipment_piece(base: str, piece: str) -> str:
+    """Vanilla item path of one piece: diamond_pickaxe, golden_helmet..."""
+    return f"{'golden' if base == 'gold' else base}_{piece}"
+
 # Vanilla tags that give a block or item its gameplay role; other tags
 # (piglin behavior, decorations...) stay vanilla-only.
 _BLOCK_TAGS = ("mineable/pickaxe", "needs_stone_tool", "needs_iron_tool", "needs_diamond_tool", "beacon_base_blocks")
@@ -181,9 +199,13 @@ def _open_data_jar(jars: Iterable[Path]) -> zipfile.ZipFile:
 
 
 def vanilla_material_data(
-    model_name: str, namespace: str, material_id: str, jars: Iterable[Path]
+    model_name: str, namespace: str, material_id: str, jars: Iterable[Path], equipment: Iterable[str] = (),
 ) -> tuple[VanillaDataFile, ...]:
-    """Every model data file renamed to the new material: worldgen, loot, recipes, tags."""
+    """Every model data file renamed to the new material: worldgen, loot, recipes, tags.
+
+    `equipment` names the pieces (pickaxe, helmet...) whose vanilla recipe is
+    copied with the new material in place of the tier's material.
+    """
     model = MATERIAL_MODELS.get(model_name)
     if model is None:
         raise VanillaDataError(f"material model must be one of: {', '.join(MATERIAL_MODELS)}")
@@ -225,6 +247,7 @@ def vanilla_material_data(
             content = _read_json(archive, entry)
             if isinstance(content, Mapping) and renamer.references_only_model(content):
                 files.append(VanillaDataFile(entry, f"{data}/recipe/{renamer.file_name(stem)}.json", renamer.value(content)))
+        files.extend(_equipment_recipes(archive, model, namespace, material_id, equipment, data))
         for folder, tags in (("block", _BLOCK_TAGS), ("item", _ITEM_TAGS)):
             for tag in tags:
                 source = f"data/minecraft/tags/{folder}/{tag}.json"
@@ -237,6 +260,45 @@ def vanilla_material_data(
                         {"replace": False, "values": values},
                     ))
     return tuple(files)
+
+
+def _equipment_recipes(
+    archive: zipfile.ZipFile, model: MaterialModel, namespace: str, material_id: str, pieces: Iterable[str], data: str,
+) -> list[VanillaDataFile]:
+    """Vanilla shapes of the tier's equipment, crafted from the new material."""
+    base = equipment_base(model)
+    material = f"{namespace}:{material_names(model, material_id)['material']}"
+    files = []
+    for piece in pieces:
+        if piece not in EQUIPMENT_PIECES:
+            raise VanillaDataError(f"equipment piece must be one of: {', '.join(EQUIPMENT_PIECES)}")
+        vanilla = vanilla_equipment_piece(base, piece)
+        replacements = {
+            f"#minecraft:{base}_tool_materials": material,
+            f"minecraft:{_EQUIPMENT_MATERIAL_ITEMS[base]}": material,
+            f"minecraft:{vanilla}": f"{namespace}:{material_id}_{piece}",
+        }
+        source = f"data/minecraft/recipe/{vanilla}.json"
+        content = _replace_strings(_read_json(archive, source), replacements)
+        leftover = [
+            value for value in _strings(content)
+            if value.startswith(("minecraft:", "#minecraft:"))
+            and value not in {"minecraft:stick", content.get("type")}
+        ]
+        if leftover:
+            raise VanillaDataError(f"{source} uses ingredients PD Agent does not rename: {', '.join(leftover)}")
+        files.append(VanillaDataFile(source, f"{data}/recipe/{material_id}_{piece}.json", content))
+    return files
+
+
+def _replace_strings(value: Any, replacements: Mapping[str, str]) -> Any:
+    if isinstance(value, str):
+        return replacements.get(value, value)
+    if isinstance(value, list):
+        return [_replace_strings(item, replacements) for item in value]
+    if isinstance(value, Mapping):
+        return {key: _replace_strings(item, replacements) for key, item in value.items() if key != "group"}
+    return value
 
 
 def _rename_feature(name: str, model: MaterialModel, material_id: str) -> str:
@@ -258,13 +320,19 @@ def materialize_vanilla_data(files: Iterable[VanillaDataFile], project_root: Pat
 
 
 __all__ = [
+    "ARMOR_PIECES",
     "DEFAULT_MODELS",
+    "EQUIPMENT_PIECES",
     "MATERIAL_MODELS",
     "MATERIAL_ROLES_BY_KIND",
     "MaterialModel",
     "VanillaDataError",
+    "TOOL_PIECES",
     "VanillaDataFile",
+    "WEAPON_PIECES",
+    "equipment_base",
     "material_names",
     "materialize_vanilla_data",
+    "vanilla_equipment_piece",
     "vanilla_material_data",
 ]
