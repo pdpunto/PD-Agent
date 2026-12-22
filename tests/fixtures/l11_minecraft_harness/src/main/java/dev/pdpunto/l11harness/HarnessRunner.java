@@ -78,6 +78,9 @@ final class HarnessRunner {
         if (HarnessConfig.OBSERVATION_ENTITY_SEMANTICS.equals(config.observationType())) {
             return EntitySemanticsProbe.observe(config, identity, server, world);
         }
+        if (HarnessConfig.OBSERVATION_MATERIAL_SEMANTICS.equals(config.observationType())) {
+            return MaterialSemanticsProbe.observe(config, identity, server, world);
+        }
         if (HarnessConfig.OBSERVATION_REGISTRY_ENTRY_PRESENT.equals(config.observationType())) {
             return runRegistryObservation(config, identity);
         }

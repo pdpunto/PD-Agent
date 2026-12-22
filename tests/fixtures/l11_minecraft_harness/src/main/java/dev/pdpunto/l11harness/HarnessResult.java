@@ -368,6 +368,21 @@ final class HarnessResult {
         return result;
     }
 
+    static HarnessResult materialSemantics(
+        HarnessConfig config,
+        HarnessIdentity identity,
+        JsonElement expected,
+        JsonElement actual,
+        String outcome,
+        String reason
+    ) {
+        HarnessResult result = entitySemantics(config, identity, expected, actual, outcome, reason);
+        if (!"PASS".equals(outcome)) {
+            result.structuredObservation.getAsJsonObject().addProperty("error_code", "MATERIAL_SEMANTICS_MISMATCH");
+        }
+        return result;
+    }
+
     static HarnessResult entitySemantics(
         HarnessConfig config,
         HarnessIdentity identity,

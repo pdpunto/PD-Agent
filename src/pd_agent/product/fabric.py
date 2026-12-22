@@ -41,7 +41,7 @@ from pd_agent.fabric.material_world import (
 )
 from pd_agent.fabric.equipment import EQUIPMENT_CAPABILITIES, equipment_api_profile_for_platform
 from pd_agent.fabric.material_expansion import MaterialExpansionError, expand_material
-from pd_agent.fabric.vanilla_data import EQUIPMENT_PIECES
+from pd_agent.fabric.vanilla_data import EQUIPMENT_PIECES, material_names
 from pd_agent.fabric.planning import CapabilityPlanner, FabricContractContext, expand_plan_to_contract
 from pd_agent.fabric.registry import foundation_capability_registry
 from pd_agent.project import ProjectInspectionStatus, ProjectSnapshot
@@ -788,6 +788,19 @@ class ProductFabricTaskContractResolver:
         ):
             data_requirements = list(requirement_ids_by_instance.get(data.identity, ()))
             requirement_ids.extend(data_requirements)
+            material_semantics = _material_semantics_parameters(
+                data.parameters, target_mod_id, {str(block.parameters["block_id"]) for block in block_instances},
+            )
+            if material_semantics is not None:
+                observations.append({
+                    "observation_id": f"vertical-e-material-semantics-{data.parameters['material_id']}",
+                    "observation_type": MinecraftObservationType.MATERIAL_SEMANTICS.value,
+                    "profile": "material_semantics",
+                    "selector": {"kind": "material", "material_id": f"{target_mod_id}:{data.parameters['material_id']}"},
+                    "parameters": material_semantics,
+                    "expected": {"semantics_match": True},
+                    "requirement_ids": data_requirements,
+                })
             for recipe_id in data.parameters["recipe_ids"]:
                 observations.append({
                     "observation_id": f"vertical-e-recipe-loaded-{recipe_id}",
@@ -1102,6 +1115,40 @@ def _with_material_expansion(value: Mapping[str, Any]) -> dict[str, Any]:
         "items": [*expansion.items, *listed("items")],
         "blocks": [*expansion.blocks, *listed("blocks")],
         "material_data": [*data, *listed("material_data")],
+    }
+
+
+# One biome per model biome set where its ores must appear.
+_SAMPLE_BIOMES = {"overworld": "minecraft:plains", "mountains": "minecraft:jagged_peaks"}
+
+
+def _material_semantics_parameters(
+    data: Mapping[str, Any], namespace: str, block_ids: set[str],
+) -> dict[str, Any] | None:
+    """What the game must show for a material: blocks like their vanilla model, ore drops, ore features.
+
+    Only the blocks the request declares are compared; without its ores there
+    is nothing to mine, so no probe is added.
+    """
+    model = material_model(str(data["model"]))
+    names = material_names(model, str(data["material_id"]))
+    blocks = [
+        {"block_id": f"{namespace}:{names[role]}", "vanilla_block_id": f"minecraft:{model.roles[role]}"}
+        for role in ("ore", "deepslate_ore", "block", "raw_block")
+        if role in names and names[role] in block_ids
+    ]
+    drop = names["raw"] if "raw" in names else names["material"]
+    ore_drops = [
+        {"block_id": f"{namespace}:{names[role]}", "drop_item_id": f"{namespace}:{drop}"}
+        for role in ("ore", "deepslate_ore") if names[role] in block_ids
+    ]
+    if not ore_drops:
+        return None
+    return {
+        "blocks": blocks,
+        "ore_drops": ore_drops,
+        "placed_features": [f"{namespace}:{feature}" for feature in data["placed_features"]],
+        "sample_biome": _SAMPLE_BIOMES[str(data["biomes"])],
     }
 
 

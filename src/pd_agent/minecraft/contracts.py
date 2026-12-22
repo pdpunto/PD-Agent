@@ -157,6 +157,48 @@ def validate_entity_semantics_profile(
         raise ValueError(f"ENTITY_SEMANTICS {exc}") from None
 
 
+_MATERIAL_PARAMETER_KEYS = frozenset({"blocks", "ore_drops", "placed_features", "sample_biome"})
+
+
+def validate_material_semantics_profile(
+    selector: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+) -> None:
+    """Validate the bounded Vertical E material profile.
+
+    `blocks` pairs each new block with the vanilla block it copies (tags must
+    match), `ore_drops` pairs each ore with what it drops without Silk Touch, and
+    `placed_features` must be registered and present in `sample_biome`.
+    """
+
+    if not isinstance(selector, Mapping) or set(selector) != {"kind", "material_id"}:
+        raise ValueError("MATERIAL_SEMANTICS selector must declare kind and material_id")
+    if selector.get("kind") != "material":
+        raise ValueError("MATERIAL_SEMANTICS selector kind must be material")
+    if not isinstance(selector.get("material_id"), str) or not _RECIPE_ID_RE.fullmatch(selector["material_id"]):
+        raise ValueError("MATERIAL_SEMANTICS material_id must be a namespaced identifier")
+    if not isinstance(parameters, Mapping) or set(parameters) != _MATERIAL_PARAMETER_KEYS:
+        raise ValueError(f"MATERIAL_SEMANTICS parameters must be exactly {sorted(_MATERIAL_PARAMETER_KEYS)!r}")
+    for name, fields in (("blocks", ("block_id", "vanilla_block_id")), ("ore_drops", ("block_id", "drop_item_id"))):
+        pairs = parameters[name]
+        if not isinstance(pairs, list) or not pairs or not all(
+            isinstance(pair, Mapping) and set(pair) == set(fields)
+            and all(isinstance(pair[key], str) and _RECIPE_ID_RE.fullmatch(pair[key]) for key in fields)
+            for pair in pairs
+        ):
+            raise ValueError(f"MATERIAL_SEMANTICS {name} must pair namespaced identifiers as {list(fields)!r}")
+    if not {pair["block_id"] for pair in parameters["ore_drops"]} <= {pair["block_id"] for pair in parameters["blocks"]}:
+        raise ValueError("MATERIAL_SEMANTICS ore_drops must name declared blocks")
+    features = parameters["placed_features"]
+    if not isinstance(features, list) or not features or not all(
+        isinstance(item, str) and _RECIPE_ID_RE.fullmatch(item) for item in features
+    ):
+        raise ValueError("MATERIAL_SEMANTICS placed_features must be namespaced identifiers")
+    biome = parameters["sample_biome"]
+    if not isinstance(biome, str) or not _RECIPE_ID_RE.fullmatch(biome):
+        raise ValueError("MATERIAL_SEMANTICS sample_biome must be a namespaced identifier")
+
+
 def validate_loot_result_profile(
     selector: Mapping[str, Any],
     parameters: Mapping[str, Any],
@@ -417,6 +459,7 @@ class MinecraftObservationType(StrEnum):
     LOOT_RESULT = "LOOT_RESULT"
     ITEM_EQUIPMENT_SEMANTICS = "ITEM_EQUIPMENT_SEMANTICS"
     ENTITY_SEMANTICS = "ENTITY_SEMANTICS"
+    MATERIAL_SEMANTICS = "MATERIAL_SEMANTICS"
 
 
 class MinecraftObservationStatus(StrEnum):
@@ -838,6 +881,10 @@ class ObservationRequest:
             validate_entity_semantics_profile(selector, parameters)
             if self.profile != "entity_semantics" or self.expected != {"semantics_match": True}:
                 raise ValueError("ENTITY_SEMANTICS profile or expected value is invalid")
+        elif self.observation_type is MinecraftObservationType.MATERIAL_SEMANTICS:
+            validate_material_semantics_profile(selector, parameters)
+            if self.profile != "material_semantics" or self.expected != {"semantics_match": True}:
+                raise ValueError("MATERIAL_SEMANTICS profile or expected value is invalid")
         object.__setattr__(self, "phase", _optional_identity("phase", self.phase))
         metadata = _closed_json(self.metadata, field_name="metadata")
         if not isinstance(metadata, dict):
@@ -902,6 +949,9 @@ def effective_observation_config(
     elif request.observation_type is MinecraftObservationType.ENTITY_SEMANTICS:
         validate_entity_semantics_profile(request.selector, params)
         params.setdefault("entity_id", request.selector["entity_id"])
+    elif request.observation_type is MinecraftObservationType.MATERIAL_SEMANTICS:
+        validate_material_semantics_profile(request.selector, params)
+        params.setdefault("material_id", request.selector["material_id"])
     return request.observation_type, params
 
 
