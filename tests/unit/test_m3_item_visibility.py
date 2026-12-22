@@ -121,3 +121,27 @@ def test_block_item_gets_an_item_definition(tmp_path: Path) -> None:
 
     mutations = {item.path for item in contract.mutation_expectations}
     assert any(path.endswith(".json") and "/items/" in path for path in mutations)
+
+
+def test_model_context_lists_the_contract_files_and_tabs(tmp_path: Path) -> None:
+    from pd_agent.context import ContextRequest
+    from pd_agent.context.sources import RunContextSource
+    from pd_agent.core import RunState, RunStatus
+    from tests.unit.test_m3_vertical_d_resolver import ruby_zombie_payload
+
+    payload = three_family_payload()
+    payload["entities"] = ruby_zombie_payload()["entities"]
+    contract = resolve_contract(tmp_path, payload)
+    run_state = RunState(project_root=tmp_path, task="rubimod", state=RunStatus.PLANNING, task_contract=contract)
+
+    items = RunContextSource().get(ContextRequest(run_state=run_state))
+    targets = next(item for item in items if item.label == "contract-targets").content
+
+    for path in (
+        "src/main/java/examplemod/RubyPickaxeItem.java",
+        "src/main/java/examplemod/RubyZombieEntity.java",
+        "src/main/java/examplemod/ExamplemodClient.java",
+        "src/main/resources/assets/examplemod/items/ruby_sword.json",
+    ):
+        assert path in targets
+    assert "ruby_pickaxe -> tools" in targets and "ruby_zombie_spawn_egg -> spawn_eggs" in targets

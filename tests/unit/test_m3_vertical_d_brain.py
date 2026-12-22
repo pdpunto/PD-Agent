@@ -43,11 +43,37 @@ def test_entity_request_is_detected_from_json_without_capability_signals() -> No
     assert {need.query for need in _needs(MODERN, signals=())} == EXPECTED_DOMAINS
 
 
-def test_entities_win_over_equipment_when_both_are_present() -> None:
-    payload = ruby_zombie_payload()
-    payload["items"][0]["equipment"] = {"family": "tool", "subtype": "pickaxe", "material": "iron"}
-    needs = PreCodeKnowledgeNeedDeriver().derive(json.dumps(payload), LEGACY).needs
-    assert {need.query for need in needs} == EXPECTED_DOMAINS
+def _mixed_payload() -> dict:
+    from tests.unit.test_m3_vertical_c_resolver import three_family_payload
+
+    payload = three_family_payload()
+    payload["entities"] = ruby_zombie_payload()["entities"]
+    return payload
+
+
+def test_mixed_entity_and_equipment_request_also_gets_the_equipment_api() -> None:
+    # A real combined E2E failed to build: Codex never saw the equipment API.
+    needs = PreCodeKnowledgeNeedDeriver().derive(json.dumps(_mixed_payload()), LEGACY).needs
+    assert len(needs) == 8
+    assert {need.query for need in needs} == (EXPECTED_DOMAINS - {"entity_platform_api"}) | {"equipment_platform_api"}
+
+    served = _served(LEGACY, _mixed_payload())
+    assert ".pickaxe(" in served["equipment_platform_api"].content["api"]["tool_call"]
+    assert "net.minecraft.entity.mob.ZombieEntity" in served["entity_registration"].content["api"]["imports"]
+
+
+def test_mixed_request_fits_the_knowledge_context_budget() -> None:
+    from pd_agent.brain.models import KnowledgeRetrievalResult, KnowledgeRetrievalStatus
+    from pd_agent.context.knowledge import KnowledgeContextSource, _context_bytes
+
+    budget = KnowledgeContextSource().max_context_bytes
+    for environment in (LEGACY, MODERN):
+        source = FabricVerticalAKnowledgeSource()
+        total = 0
+        for need in _needs(environment, payload=_mixed_payload()):
+            item = source.resolve(need, offline=True).items[0]
+            total += _context_bytes(KnowledgeRetrievalResult(KnowledgeRetrievalStatus.SUCCESS, need, (item,)), item)
+        assert total <= budget, (environment.minecraft_version, total, budget)
 
 
 def test_curated_source_serves_exact_entity_api_per_platform() -> None:
