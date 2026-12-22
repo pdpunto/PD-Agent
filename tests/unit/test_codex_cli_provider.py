@@ -101,3 +101,31 @@ def test_bootstrap_creates_codex_provider_without_any_api_key(monkeypatch: pytes
     provider = create_provider(load_config({"PD_AGENT_PROVIDER": "codex"}))
     assert isinstance(provider, CodexCliProvider)
     assert provider.model == "gpt-6-luna"
+
+
+class _SequenceCodex(FakeCodex):
+    def __init__(self, answers: list[object]) -> None:
+        super().__init__(None)
+        self.answers = answers
+
+    def __call__(self, command, prompt, cwd: Path, timeout):
+        self.answer = self.answers[min(len(self.calls), len(self.answers) - 1)]
+        return super().__call__(command, prompt, cwd, timeout)
+
+
+def test_one_malformed_answer_is_retried_instead_of_ending_the_run() -> None:
+    good = {"message": "ok", "tool_calls": [{"name": "read_file", "arguments_json": json.dumps({"path": "A.java"})}]}
+    fake = _SequenceCodex([{"message": None, "tool_calls": [{"name": "write_file", "arguments_json": "{broken"}]}, good])
+
+    response = CodexCliProvider(executable="codex", runner=fake).execute(_request())
+
+    assert len(fake.calls) == 2 and response.assistant_message == "ok"
+
+
+def test_retries_stop_after_max_attempts() -> None:
+    fake = _SequenceCodex(["not json"])
+
+    with pytest.raises(ProviderError):
+        CodexCliProvider(executable="codex", runner=fake, max_attempts=3).execute(_request())
+
+    assert len(fake.calls) == 3
