@@ -17,7 +17,7 @@ MAX_CAPABILITY_STRING_LENGTH = 4096
 MAX_CAPABILITY_CONTAINER_LENGTH = 64
 _IDENTIFIER = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,127}$")
 _DECLARATION_KEY = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
-_REFERENCE_ROLE = re.compile(r"^(?:dependency|output|ingredient|item)$")
+_REFERENCE_ROLE = re.compile(r"^(?:dependency|output|ingredient|item|block)$")
 _ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_:-]{0,127}$")
 _FORBIDDEN_KEYS = frozenset(
     {"command", "commands", "exec", "executable", "reflection", "shell", "script", "scripts"}

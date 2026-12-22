@@ -13,7 +13,7 @@ from typing import Mapping
 from .capabilities import CapabilityModelError
 
 
-MATERIAL_BLOCK_ROLES = ("ore", "storage")
+MATERIAL_BLOCK_ROLES = ("ore", "storage", "plain")
 
 # Experience dropped by each vanilla ore (min, max); ores without experience use 0.
 VANILLA_ORE_EXPERIENCE: Mapping[str, tuple[int, int]] = {
@@ -27,6 +27,13 @@ VANILLA_ORE_EXPERIENCE: Mapping[str, tuple[int, int]] = {
 VANILLA_STORAGE_BLOCKS = (
     "diamond_block", "emerald_block", "lapis_block",
     "iron_block", "raw_iron_block", "gold_block", "raw_gold_block", "copper_block", "raw_copper_block",
+)
+# Plain full-cube stone blocks a behavior block can copy: one texture on every
+# face, mined with any pickaxe, no behavior of their own. PD Agent writes
+# their self-drop loot table and pickaxe tag.
+VANILLA_PLAIN_BLOCKS = (
+    "stone", "smooth_stone", "cobblestone", "stone_bricks", "bricks",
+    "polished_andesite", "polished_diorite", "polished_granite", "deepslate_tiles",
 )
 
 
@@ -144,9 +151,11 @@ def material_block_role(vanilla_block: str) -> str:
         return "ore"
     if vanilla_block in VANILLA_STORAGE_BLOCKS:
         return "storage"
+    if vanilla_block in VANILLA_PLAIN_BLOCKS:
+        return "plain"
     raise CapabilityModelError(
-        "vanilla block must be a supported ore or storage block: "
-        + ", ".join((*VANILLA_ORE_EXPERIENCE, *VANILLA_STORAGE_BLOCKS))
+        "vanilla block must be a supported ore, storage or plain block: "
+        + ", ".join((*VANILLA_ORE_EXPERIENCE, *VANILLA_STORAGE_BLOCKS, *VANILLA_PLAIN_BLOCKS))
     )
 
 
@@ -155,6 +164,7 @@ __all__ = [
     "MATERIAL_BLOCK_ROLES",
     "MaterialBlockApiProfile",
     "VANILLA_ORE_EXPERIENCE",
+    "VANILLA_PLAIN_BLOCKS",
     "VANILLA_STORAGE_BLOCKS",
     "material_block_api_profile_for_platform",
     "material_block_role",

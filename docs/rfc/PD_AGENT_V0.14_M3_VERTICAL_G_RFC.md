@@ -151,7 +151,7 @@ for food, the hunger it restores and its effects.
 | Lot | Content |
 | --- | --- |
 | G1 | This RFC |
-| G2 | Behavior vocabulary, defaults and bounds; `fabric.behavior` and `fabric.food` capabilities; resolver keys `behaviors` and `food`; vanilla food reader (both jars) |
+| G2 | Behavior vocabulary, defaults and bounds; `fabric.behavior` and `fabric.food` capabilities; resolver keys `behaviors` and `food`; vanilla food reader (both jars). Done: `fabric/behaviors.py` normalizes behaviors (defaults, clamping, drops recorded in `decisions`) and picks the food model from the name. Food values and effects were read with javap and are identical on both jars. Food items go to the new `food_and_drinks` tab. Blocks gain the `plain` role (stone-like full cubes), whose self-drop loot table and pickaxe tag PD Agent writes |
 | G3 | PRE_BUILD `vertical_g_behavior_v1` |
 | G4 | Brain domains: per-platform snippets for each hook and action, verified with `javap` on both jars |
 | G5 | Runtime contract `BEHAVIOR_SEMANTICS`, runner, both harness probes with `FakePlayer`; live probe with a hand-written mod on both platforms |

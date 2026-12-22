@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Mapping
 
 
-CREATIVE_TABS = ("building_blocks", "natural_blocks", "functional", "ingredients", "tools", "combat", "spawn_eggs")
+CREATIVE_TABS = ("building_blocks", "natural_blocks", "functional", "ingredients", "tools", "combat", "food_and_drinks", "spawn_eggs")
 
 # Tab constants per mappings family; Fabric API widens their access.
 CREATIVE_TAB_CONSTANTS: Mapping[str, Mapping[str, str]] = {
@@ -20,6 +20,7 @@ CREATIVE_TAB_CONSTANTS: Mapping[str, Mapping[str, str]] = {
         "ingredients": "ItemGroups.INGREDIENTS",
         "tools": "ItemGroups.TOOLS",
         "combat": "ItemGroups.COMBAT",
+        "food_and_drinks": "ItemGroups.FOOD_AND_DRINK",
         "spawn_eggs": "ItemGroups.SPAWN_EGGS",
     },
     "mojang": {
@@ -29,6 +30,7 @@ CREATIVE_TAB_CONSTANTS: Mapping[str, Mapping[str, str]] = {
         "ingredients": "CreativeModeTabs.INGREDIENTS",
         "tools": "CreativeModeTabs.TOOLS_AND_UTILITIES",
         "combat": "CreativeModeTabs.COMBAT",
+        "food_and_drinks": "CreativeModeTabs.FOOD_AND_DRINKS",
         "spawn_eggs": "CreativeModeTabs.SPAWN_EGGS",
     },
 }
@@ -48,8 +50,10 @@ CREATIVE_TAB_API: Mapping[str, Mapping[str, object]] = {
 _EQUIPMENT_TABS = {"tool": "tools", "weapon": "combat", "armor": "combat"}
 
 
-def default_creative_tab(equipment_family: object = None) -> str:
+def default_creative_tab(equipment_family: object = None, *, food: bool = False) -> str:
     """The vanilla tab where a comparable vanilla item lives."""
+    if food and equipment_family is None:
+        return "food_and_drinks"
     return _EQUIPMENT_TABS.get(str(equipment_family), "ingredients")
 
 

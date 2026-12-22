@@ -30,6 +30,7 @@ from pd_agent.fabric.capabilities import (
     DeclarativeCapabilityReference,
     VanillaRecipeIngredient,
 )
+from pd_agent.fabric.behaviors import plan_behaviors, plan_food
 from pd_agent.fabric.creative_tabs import default_creative_tab
 from pd_agent.fabric.entities import entity_api_profile_for_platform
 from pd_agent.fabric.material_blocks import material_block_api_profile_for_platform, material_block_role
@@ -284,6 +285,18 @@ class ProductFabricTaskContractResolver:
             productive_item_ids.add(item_id)
             item_ids_by_key[key] = item_id
             item_path = f"src/main/java/{target_mod_id}/{_java_class_name(item_id)}Item.java"
+            try:
+                behavior_plan = plan_behaviors("item", raw.get("behaviors"))
+            except CapabilityModelError as exc:
+                raise ProductFabricTaskContractError(str(exc), code="INVALID_BEHAVIOR") from exc
+            wants_food = raw.get("food") is not None or behavior_plan.needs_food
+            food_decisions: list[str] = []
+            if wants_food and raw.get("equipment") is not None:
+                food_decisions.append("equipment cannot be eaten; food dropped")
+                wants_food = False
+                behavior_plan = _without_on_eat(behavior_plan)
+            elif behavior_plan.needs_food and raw.get("food") is None:
+                food_decisions.append("on_eat needs food; the item became food")
             asset_paths = {
                 "item_model": f"src/main/resources/assets/{target_mod_id}/models/item/{item_id}.json",
                 "item_definition": f"src/main/resources/assets/{target_mod_id}/items/{item_id}.json",
@@ -298,7 +311,7 @@ class ProductFabricTaskContractResolver:
             }
             if has_fabric_api:
                 equipment_family = raw["equipment"].get("family") if isinstance(raw.get("equipment"), Mapping) else None
-                item_parameters["creative_tab"] = raw.get("creative_tab", default_creative_tab(equipment_family))
+                item_parameters["creative_tab"] = raw.get("creative_tab", default_creative_tab(equipment_family, food=wants_food))
             candidates.append(CapabilityCandidate(
                 definition_id="fabric.item",
                 declaration_key=key,
@@ -309,6 +322,20 @@ class ProductFabricTaskContractResolver:
                 candidates.append(self._equipment_candidate(
                     equipment, key, item_keys, profile, target_mod_id, item_id, item_path,
                     raw.get("assets", raw.get("item_assets")),
+                ))
+            api_profile = _behavior_api_profile(profile)
+            if wants_food:
+                food, decisions = plan_food(raw.get("food"), item_id, str(item_parameters["display_name"]))
+                candidates.append(_owned_candidate(
+                    "fabric.food", f"{key}-food", item_keys, "fabric.item", key, "item",
+                    {
+                        **food, "namespace": target_mod_id, "item_id": item_id, "api_profile": api_profile,
+                        "source_path": item_path, "decisions": [*food_decisions, *decisions],
+                    },
+                ))
+            if behavior_plan.behaviors or behavior_plan.decisions:
+                candidates.append(_behavior_candidate(
+                    behavior_plan, "item", key, item_id, item_keys, "fabric.item", target_mod_id, api_profile, item_path,
                 ))
             assets = raw.get("assets", raw.get("item_assets"))
             if assets is not None:
@@ -342,9 +369,19 @@ class ProductFabricTaskContractResolver:
                 ))
 
         for raw in blocks:
-            candidates.append(self._material_block_candidate(
+            block_candidate = self._material_block_candidate(
                 raw, item_keys, productive_item_ids, profile, target_mod_id, has_fabric_api
-            ))
+            )
+            candidates.append(block_candidate)
+            if raw.get("behaviors") is not None:
+                try:
+                    block_plan = plan_behaviors("block", raw.get("behaviors"))
+                except CapabilityModelError as exc:
+                    raise ProductFabricTaskContractError(str(exc), code="INVALID_BEHAVIOR") from exc
+                candidates.append(_behavior_candidate(
+                    block_plan, "block", raw["declaration_key"], raw["block_id"], item_keys, "fabric.material_block",
+                    target_mod_id, _behavior_api_profile(profile), str(block_candidate.parameters["source_path"]),
+                ))
 
         for raw in material_data:
             candidates.append(self._material_data_candidate(raw, item_keys, profile, target_mod_id))
@@ -453,6 +490,10 @@ class ProductFabricTaskContractResolver:
                     *(("fabric.entity",) if entities else ()),
                     *(("fabric.material_block",) if blocks else ()),
                     *(("fabric.material_data",) if material_data else ()),
+                    *sorted({
+                        candidate.definition_id for candidate in candidates
+                        if candidate.definition_id in {"fabric.behavior", "fabric.food"}
+                    }),
                 ),
                 completion_criteria=("source change", "build", "artifact"),
                 knowledge_signals=(),
@@ -610,6 +651,8 @@ class ProductFabricTaskContractResolver:
         }
         if has_fabric_api:
             parameters["creative_tab"] = raw.get("creative_tab", "natural_blocks" if role == "ore" else "building_blocks")
+        if role == "plain":
+            parameters["data_files"] = list(plain_block_data_files(target_mod_id, block_id))
         return CapabilityCandidate(definition_id="fabric.material_block", declaration_key=key, parameters=parameters)
 
     @staticmethod
@@ -1209,6 +1252,93 @@ class ProductExecutionRunner(Protocol):
         ...
 
 
+def _behavior_api_profile(profile: Any) -> str:
+    try:
+        return equipment_api_profile_for_platform(profile.platform_id).api_profile
+    except CapabilityModelError as exc:
+        raise ProductFabricTaskContractError(str(exc), code="UNSUPPORTED_PLATFORM") from exc
+
+
+def _without_on_eat(plan: Any) -> Any:
+    kept = tuple(item for item in plan.behaviors if item["trigger"] != "on_eat")
+    return replace(plan, behaviors=kept, decisions=(*plan.decisions, "on_eat dropped: the item is equipment"))
+
+
+def _owned_candidate(
+    definition_id: str,
+    key: str,
+    declaration_keys: set[str],
+    owner_capability: str,
+    owner_key: str,
+    role: str,
+    parameters: Mapping[str, Any],
+) -> CapabilityCandidate:
+    """A Vertical G semantic instance composed over its item or block."""
+    if key in declaration_keys:
+        raise ProductFabricTaskContractError(f"duplicate declaration: {key}", code="DUPLICATE_DECLARATION_KEY")
+    declaration_keys.add(key)
+    return CapabilityCandidate(
+        definition_id=definition_id,
+        declaration_key=key,
+        parameters=dict(parameters),
+        references=(DeclarativeCapabilityReference(capability_id=owner_capability, declaration_key=owner_key, role=role),),
+    )
+
+
+def _behavior_candidate(
+    plan: Any,
+    owner: str,
+    owner_key: str,
+    owner_id: str,
+    declaration_keys: set[str],
+    owner_capability: str,
+    namespace: str,
+    api_profile: str,
+    source_path: str,
+) -> CapabilityCandidate:
+    parameters: dict[str, Any] = {
+        "namespace": namespace,
+        "owner": owner,
+        "owner_id": owner_id,
+        "behaviors": [dict(item) for item in plan.behaviors],
+        "api_profile": api_profile,
+        "source_path": source_path,
+        "decisions": list(plan.decisions),
+    }
+    if plan.use_cooldown_seconds is not None:
+        parameters["use_cooldown_seconds"] = plan.use_cooldown_seconds
+    return _owned_candidate("fabric.behavior", f"{owner_key}-behavior", declaration_keys, owner_capability, owner_key, owner, parameters)
+
+
+def plain_block_data_files(namespace: str, block_id: str) -> tuple[str, str]:
+    """Loot table and pickaxe tag PD Agent writes for a plain block."""
+    return (
+        f"src/main/resources/data/{namespace}/loot_table/blocks/{block_id}.json",
+        "src/main/resources/data/minecraft/tags/block/mineable/pickaxe.json",
+    )
+
+
+def _plain_block_files(namespace: str, block_id: str) -> list[Any]:
+    from pd_agent.fabric.vanilla_data import VanillaDataFile
+
+    loot_path, tag_path = plain_block_data_files(namespace, block_id)
+    block = f"{namespace}:{block_id}"
+    loot = {
+        "type": "minecraft:block",
+        "pools": [{
+            "bonus_rolls": 0.0,
+            "conditions": [{"condition": "minecraft:survives_explosion"}],
+            "entries": [{"type": "minecraft:item", "name": block}],
+            "rolls": 1.0,
+        }],
+        "random_sequence": f"{namespace}:blocks/{block_id}",
+    }
+    return [
+        VanillaDataFile("pd-agent:plain-block-loot", loot_path, loot),
+        VanillaDataFile("pd-agent:plain-block-tag", tag_path, {"replace": False, "values": [block]}),
+    ]
+
+
 def _merge_shared_tags(files: Any, project_root: Path) -> list[Any]:
     """Tag files are shared by every material of the mod: keep values already there."""
     from pd_agent.fabric.vanilla_data import VanillaDataFile
@@ -1337,6 +1467,7 @@ class FabricProductExecutionRunner:
         contract = contract or self.resolver.resolve(project, task, snapshot)
         self._prepare_derived_textures(contract, snapshot)
         self._prepare_material_data(contract, snapshot)
+        self._prepare_plain_blocks(contract, snapshot)
         return self.orchestrator.run(contract, snapshot.project_root, run_id=execution.run_id)
 
     def _vanilla_search_roots(self) -> list[Path]:
@@ -1359,6 +1490,17 @@ class FabricProductExecutionRunner:
             )
             materialize_vanilla_data(_merge_shared_tags(files, snapshot.project_root), snapshot.project_root)
             _write_translations(spec.get("translations") or (), str(spec["namespace"]), Path(snapshot.project_root))
+
+    def _prepare_plain_blocks(self, contract: FabricTaskContract, snapshot: Any) -> None:
+        """Self-drop loot table and pickaxe tag of every plain block."""
+        from pd_agent.fabric.vanilla_data import materialize_vanilla_data
+
+        for item in getattr(contract, "validation_requirements", ()):
+            spec = item.spec
+            if spec.get("profile") != "vertical_e_block_v1" or spec.get("role") != "plain":
+                continue
+            files = _plain_block_files(str(spec["namespace"]), str(spec["block_id"]))
+            materialize_vanilla_data(_merge_shared_tags(files, snapshot.project_root), snapshot.project_root)
 
     def _prepare_derived_textures(self, contract: FabricTaskContract, snapshot: Any) -> None:
         """Write tinted textures the contract asks for; the model cannot produce PNG bytes."""

@@ -280,7 +280,7 @@ MATERIAL_BLOCK_DEFINITION = _definition(
         "namespace": {"type": "string", "format": "identifier"},
         "block_id": {"type": "string", "format": "identifier"},
         "display_name": {"type": "string", "required": False},
-        "role": {"type": "string", "enum": ("ore", "storage")},
+        "role": {"type": "string", "enum": ("ore", "storage", "plain")},
         "vanilla_block": {"type": "string", "format": "identifier"},
         "api_profile": {"type": "string", "enum": ("yarn_1_21_11", "mojang_26_2")},
         "source_path": {"type": "string"},
@@ -292,6 +292,8 @@ MATERIAL_BLOCK_DEFINITION = _definition(
         "tint": {"type": "string", "required": False},
         "resource_paths": {"type": "object"},
         "mutation_paths": {"type": "array", "required": False},
+        # Plain blocks: self-drop loot table and pickaxe tag written by PD Agent.
+        "data_files": {"type": "array", "required": False},
     },
     requirements=(
         {"key": "block-source", "description": "the material block and its BlockItem are registered"},
@@ -304,7 +306,7 @@ MATERIAL_BLOCK_DEFINITION = _definition(
             **{key: {"$parameter": key} for key in (
                 "namespace", "block_id", "display_name", "role", "vanilla_block", "api_profile", "source_path",
                 "creative_tab", "texture_strategy", "texture_reference", "texture_source", "texture_path", "tint",
-                "resource_paths",
+                "resource_paths", "data_files",
             )},
         },
     },),
@@ -440,10 +442,65 @@ ENTITY_DEFINITION = _definition(
     ),
 )
 
+_BEHAVIOR_SPEC_PARAMETERS = (
+    "namespace", "owner", "owner_id", "behaviors", "use_cooldown_seconds", "api_profile", "source_path", "decisions",
+)
+BEHAVIOR_DEFINITION = _definition(
+    "fabric.behavior",
+    parameter_schema={
+        "namespace": {"type": "string", "format": "identifier"},
+        "owner": {"type": "string", "enum": ("item", "block")},
+        "owner_id": {"type": "string", "format": "identifier"},
+        "behaviors": {"type": "array"},
+        "use_cooldown_seconds": {"type": "number", "required": False},
+        "api_profile": {"type": "string", "enum": ("yarn_1_21_11", "mojang_26_2")},
+        "source_path": {"type": "string"},
+        "decisions": {"type": "array", "required": False},
+    },
+    requirements=(
+        {"key": "behavior-source", "description": "the item or block class runs each declared behavior on its trigger"},
+    ),
+    validations=({
+        "key": "build", "kind": "build", "requirement_keys": ("behavior-source",),
+        "spec": {"profile": "vertical_g_behavior_v1", **{key: {"$parameter": key} for key in _BEHAVIOR_SPEC_PARAMETERS}},
+    },),
+    mutation_expectations=({"key": "source", "role": "source", "path_parameter": "source_path"},),
+)
+
+_FOOD_SPEC_PARAMETERS = (
+    "namespace", "item_id", "model", "nutrition", "saturation", "saturation_modifier", "always_edible",
+    "eat_seconds", "effects", "api_profile", "source_path", "decisions",
+)
+FOOD_DEFINITION = _definition(
+    "fabric.food",
+    parameter_schema={
+        "namespace": {"type": "string", "format": "identifier"},
+        "item_id": {"type": "string", "format": "identifier"},
+        "model": {"type": "string"},
+        "nutrition": {"type": "integer", "minimum": 1},
+        "saturation": {"type": "number"},
+        "saturation_modifier": {"type": "number"},
+        "always_edible": {"type": "boolean"},
+        "eat_seconds": {"type": "number"},
+        "effects": {"type": "array"},
+        "api_profile": {"type": "string", "enum": ("yarn_1_21_11", "mojang_26_2")},
+        "source_path": {"type": "string"},
+        "decisions": {"type": "array", "required": False},
+    },
+    requirements=(
+        {"key": "food-components", "description": "the item declares the food and consumable components of its vanilla model"},
+    ),
+    validations=({
+        "key": "build", "kind": "build", "requirement_keys": ("food-components",),
+        "spec": {"profile": "vertical_g_food_v1", **{key: {"$parameter": key} for key in _FOOD_SPEC_PARAMETERS}},
+    },),
+    mutation_expectations=({"key": "source", "role": "source", "path_parameter": "source_path"},),
+)
+
 FOUNDATION_DEFINITIONS = (
     BLOCK_DEFINITION, BLOCK_ITEM_DEFINITION, BLOCK_ASSETS_DEFINITION, RECIPE_DEFINITION,
     ITEM_DEFINITION, ITEM_ASSETS_DEFINITION, TOOL_DEFINITION, WEAPON_DEFINITION, ARMOR_DEFINITION,
-    ENTITY_DEFINITION, MATERIAL_BLOCK_DEFINITION, MATERIAL_DATA_DEFINITION,
+    ENTITY_DEFINITION, MATERIAL_BLOCK_DEFINITION, MATERIAL_DATA_DEFINITION, BEHAVIOR_DEFINITION, FOOD_DEFINITION,
 )
 
 
@@ -454,6 +511,8 @@ def foundation_capability_registry() -> CapabilityRegistry:
 
 __all__ = [
     "ARMOR_DEFINITION",
+    "BEHAVIOR_DEFINITION",
+    "FOOD_DEFINITION",
     "ENTITY_DEFINITION",
     "MATERIAL_BLOCK_DEFINITION",
     "MATERIAL_DATA_DEFINITION",

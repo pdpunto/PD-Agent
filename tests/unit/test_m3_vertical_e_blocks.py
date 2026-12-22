@@ -59,7 +59,7 @@ def test_blocks_resolve_with_role_tab_texture_and_paths(tmp_path: Path, platform
 
 
 @pytest.mark.parametrize(("block", "code"), [
-    ({"declaration_key": "x", "block_id": "x", "vanilla_block": "stone"}, "INVALID_MATERIAL_BLOCK"),
+    ({"declaration_key": "x", "block_id": "x", "vanilla_block": "glass"}, "INVALID_MATERIAL_BLOCK"),
     ({"declaration_key": "x", "block_id": "sapphire", "vanilla_block": "diamond_ore"}, "DUPLICATE_BLOCK_ID"),
 ])
 def test_invalid_blocks_are_rejected(tmp_path: Path, block: dict, code: str) -> None:

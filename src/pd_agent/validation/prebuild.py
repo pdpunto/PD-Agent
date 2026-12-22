@@ -493,7 +493,7 @@ def _vertical_e_block_violations(root: Path, spec: Mapping[str, Any], resource_r
     role = spec.get("role")
     vanilla = str(spec.get("vanilla_block") or "")
     profile = MATERIAL_BLOCK_API_PROFILES.get(str(spec.get("api_profile")))
-    if not namespace or not block_id or role not in {"ore", "storage"} or not vanilla or profile is None or not spec.get("source_path"):
+    if not namespace or not block_id or role not in {"ore", "storage", "plain"} or not vanilla or profile is None or not spec.get("source_path"):
         return [_profile_violation("VERTICAL_E_SPEC_INVALID", "vertical_e_block_v1", "Vertical E requires namespace, block_id, role, vanilla_block, api_profile and source_path", observed=dict(spec))]
     snippet = profile.snippet(str(role), namespace, block_id, vanilla)
     violations: list[ValidationViolation] = []
