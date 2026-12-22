@@ -26,11 +26,12 @@ worldgen is invented.
 
 | Kind | Vanilla models | Chain |
 | --- | --- | --- |
-| `gem` | diamond, emerald, lapis, redstone | ore drops the gem; Fortune and Silk Touch as vanilla |
-| `metal` | iron, gold, copper | ore drops a raw item; smelting or blasting gives the ingot |
+| `gem` | diamond, emerald, lapis, redstone | ore drops the gem (more with Fortune); with Silk Touch it drops the ore block itself |
+| `metal` | iron, gold, copper | ore drops a raw item (more with Fortune); with Silk Touch it drops the ore block; smelting or blasting gives the ingot |
 
 A sapphire is a gem modeled on diamond by default: same layers and rarity,
-deepslate variant, iron pickaxe needed, drops 1 sapphire, blue tint.
+deepslate variant, iron pickaxe needed, drops 1 sapphire (or the ore block
+with Silk Touch), blue tint.
 
 Processed materials (plastics and the like) need custom chains and are a
 non-goal here.
@@ -73,7 +74,8 @@ New capabilities:
 
 - `fabric.ore_block`: block copying the model ore's settings (hardness,
   sound, XP), its block item, blockstate, models, item definition, tinted
-  texture from the vanilla ore, loot table copied from the model, the
+  texture from the vanilla ore, loot table copied from the model (Silk Touch
+  drops the ore block, otherwise the gem or raw item with Fortune), the
   `mineable/pickaxe` and `needs_<tier>_tool` tags, tab `natural_blocks`.
 - `fabric.ore_feature`: configured and placed feature JSON copied from the
   model, and `BiomeModifications.addFeature` in the model's biomes
@@ -100,7 +102,7 @@ checks both.
 | E4 | `fabric.ore_feature` and `fabric.smelting`: resolver, PRE_BUILD, Brain |
 | E5 | Material expander: one `material` request becomes the full composition |
 | E6 | Runtime probes: blocks, loot, tags, feature registered and placed in the biome |
-| E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it, smelt, craft) |
+| E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it with and without Silk Touch, smelt, craft) |
 
 ## Non-goals
 
