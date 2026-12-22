@@ -145,3 +145,67 @@ def test_model_context_lists_the_contract_files_and_tabs(tmp_path: Path) -> None
     ):
         assert path in targets
     assert "ruby_pickaxe -> tools" in targets and "ruby_zombie_spawn_egg -> spawn_eggs" in targets
+
+
+def _tinted_helmet_payload() -> dict:
+    payload = three_family_payload()
+    helmet = next(item for item in payload["items"] if item["item_id"] == "ruby_helmet")
+    helmet["assets"] = {"texture_strategy": "DERIVE", "texture_reference": "minecraft:item/diamond_helmet", "tint": "#C0203A"}
+    helmet["equipment"]["material"] = "diamond"
+    return payload
+
+
+def _armor_spec(contract) -> dict:  # noqa: ANN001
+    return next(
+        item.spec for item in contract.validation_requirements
+        if item.spec.get("profile") == "vertical_c_equipment_v1" and item.spec.get("family") == "armor"
+    )
+
+
+def test_tinted_armor_gets_its_own_worn_look(tmp_path: Path) -> None:
+    from pd_agent.fabric.textures import derived_texture_specs
+
+    contract = resolve_contract(tmp_path, _tinted_helmet_payload())
+    spec = _armor_spec(contract)
+
+    assert spec["equipment_asset"] == {
+        "asset_id": "examplemod:ruby",
+        "asset_path": "src/main/resources/assets/examplemod/equipment/ruby.json",
+    }
+    assert spec["equipment_texture"]["texture_source"] == "minecraft:entity/equipment/humanoid/diamond"
+    worn = {item["texture_path"] for item in derived_texture_specs(contract)}
+    assert "src/main/resources/assets/examplemod/textures/entity/equipment/humanoid/ruby.png" in worn
+    assert "src/main/resources/assets/examplemod/textures/entity/equipment/humanoid_leggings/ruby.png" in worn
+
+
+def test_untinted_armor_keeps_the_vanilla_look(tmp_path: Path) -> None:
+    assert not _armor_spec(resolve_contract(tmp_path, three_family_payload())).get("equipment_asset")
+
+
+def _armor_look_codes(root: Path, contract) -> set[str]:  # noqa: ANN001
+    return {code for code in _codes(root, contract) if code.startswith("VERTICAL_C_EQUIPMENT_ASSET")}
+
+
+def test_custom_armor_material_and_asset_pass_and_defects_are_reported(tmp_path: Path) -> None:
+    from pd_agent.fabric.equipment import EQUIPMENT_API_PROFILES
+
+    contract = resolve_contract(tmp_path / "resolve", _tinted_helmet_payload())
+    spec = _armor_spec(contract)
+    root = tmp_path / "project"
+    material = EQUIPMENT_API_PROFILES["yarn_1_21_11"].custom_armor_material("diamond", "examplemod:ruby")
+    _write(root, spec["source_path"], (
+        f"{material}\n"
+        'Item RUBY_HELMET = Registry.register(Registries.ITEM, Identifier.of("examplemod", "ruby_helmet"), '
+        "new Item(new Item.Settings().armor(RUBY_MATERIAL, EquipmentType.HELMET)));\n"
+    ))
+    layers = {"layers": {"humanoid": [{"texture": "examplemod:ruby"}], "humanoid_leggings": [{"texture": "examplemod:ruby"}]}}
+    _write(root, spec["equipment_asset"]["asset_path"], layers)
+
+    assert _armor_look_codes(root, contract) == set()
+
+    _write(root, spec["equipment_asset"]["asset_path"], {"layers": {"humanoid": [{"texture": "minecraft:diamond"}]}})
+    _write(root, spec["source_path"], (
+        'Item RUBY_HELMET = Registry.register(Registries.ITEM, Identifier.of("examplemod", "ruby_helmet"), '
+        "new Item(new Item.Settings().armor(ArmorMaterials.DIAMOND, EquipmentType.HELMET)));\n"
+    ))
+    assert _armor_look_codes(root, contract) == {"VERTICAL_C_EQUIPMENT_ASSET_MISSING", "VERTICAL_C_EQUIPMENT_ASSET_INVALID"}

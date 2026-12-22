@@ -291,7 +291,8 @@ class ProductFabricTaskContractResolver:
             equipment = raw.get("equipment")
             if equipment is not None:
                 candidates.append(self._equipment_candidate(
-                    equipment, key, item_keys, profile, target_mod_id, item_id, item_path
+                    equipment, key, item_keys, profile, target_mod_id, item_id, item_path,
+                    raw.get("assets", raw.get("item_assets")),
                 ))
             assets = raw.get("assets", raw.get("item_assets"))
             if assets is not None:
@@ -446,6 +447,7 @@ class ProductFabricTaskContractResolver:
         target_mod_id: str,
         item_id: str,
         item_path: str,
+        assets: Any = None,
     ) -> CapabilityCandidate:
         """Compose one Vertical C semantic instance over its fabric.item."""
         if not isinstance(equipment, Mapping):
@@ -465,6 +467,13 @@ class ProductFabricTaskContractResolver:
         except CapabilityModelError as exc:
             raise ProductFabricTaskContractError(str(exc), code="UNSUPPORTED_PLATFORM") from exc
         semantic = {key: value for key, value in equipment.items() if key not in {"family", "declaration_key"}}
+        if (
+            family == "armor"
+            and isinstance(assets, Mapping)
+            and str(assets.get("texture_strategy", "")).upper() == "DERIVE"
+            and "tint" in assets
+        ):
+            semantic.update(_armor_look_parameters(assets, target_mod_id, item_id, str(equipment.get("slot")), str(equipment.get("material"))))
         return CapabilityCandidate(
             definition_id=capability_id,
             declaration_key=equipment_key,
@@ -921,6 +930,34 @@ class ProductExecutionRunner(Protocol):
 
     def run(self, execution: ExecutionRecord, project: ProjectRecord, task: TaskRecord) -> FabricOrchestrationResult:
         ...
+
+
+def _armor_look_parameters(assets: Mapping[str, Any], namespace: str, item_id: str, slot: str, material: str) -> dict[str, Any]:
+    """A tinted armor piece also looks tinted when worn.
+
+    Worn armor is drawn from the material's equipment asset, not from the item
+    icon, so the piece gets a material copied from the vanilla one with its own
+    asset `<ns>:<material word>` and worn textures tinted from the vanilla ones.
+    """
+    asset = item_id.removesuffix(f"_{slot}") or item_id
+    vanilla = {"chain": "chainmail"}.get(material, material)
+    tint = {"texture_strategy": "DERIVE", "tint": assets["tint"]}
+    textures = {}
+    for key, layer in (("equipment_texture", "humanoid"), ("equipment_leggings_texture", "humanoid_leggings")):
+        textures[key] = {
+            **_derived_texture_parameters(
+                {**tint, "texture_reference": f"minecraft:entity/equipment/{layer}/{vanilla}"},
+                namespace, f"entity/equipment/{layer}", asset,
+            ),
+            "layer": layer,
+        }
+    return {
+        "equipment_asset": {
+            "asset_id": f"{namespace}:{asset}",
+            "asset_path": f"src/main/resources/assets/{namespace}/equipment/{asset}.json",
+        },
+        **textures,
+    }
 
 
 def _derived_texture_parameters(assets: Mapping[str, Any], namespace: str, kind: str, identifier: str) -> dict[str, Any]:

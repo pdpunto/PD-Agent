@@ -50,6 +50,9 @@ class EquipmentApiProfile:
     armor_material_class: str
     armor_material_names: Mapping[str, str]
     imports: tuple[str, ...] = ()
+    equipment_asset_registry: str = ""
+    equipment_asset_key: str = ""
+    custom_material_imports: tuple[str, ...] = ()
 
     def tool_material_constant(self, material: str) -> str:
         return f"{self.tool_material_class}.{material.upper()}"
@@ -59,6 +62,20 @@ class EquipmentApiProfile:
 
     def armor_slot_constant(self, slot: str) -> str:
         return f"{self.armor_slot_class}.{slot.upper()}"
+
+    def custom_armor_material(self, base_material: str, asset_id: str) -> str:
+        """A material with every value of a vanilla one and its own look (equipment asset)."""
+        namespace, asset = asset_id.split(":", 1)
+        base = self.armor_material_constant(base_material)
+        name = asset.upper()
+        values = ", ".join(f"{base}.{accessor}()" for accessor in (
+            "durability", "defense", "enchantmentValue", "equipSound", "toughness", "knockbackResistance", "repairIngredient",
+        ))
+        key = self.equipment_asset_key.replace("<namespace>", namespace).replace("<asset>", asset)
+        return (
+            f"public static final {key.split(' = ')[0]} {name}_ASSET = {key.split(' = ')[1]};\n"
+            f"public static final ArmorMaterial {name}_MATERIAL = new ArmorMaterial({values}, {name}_ASSET);"
+        )
 
     def family_call(self, family: str, subtype_or_slot: str) -> str:
         if family == "armor":
@@ -82,6 +99,15 @@ EQUIPMENT_API_PROFILES: Mapping[str, EquipmentApiProfile] = {
             "net.minecraft.item.equipment.ArmorMaterials",
             "net.minecraft.item.equipment.EquipmentType",
         ),
+        equipment_asset_registry="EquipmentAssetKeys.REGISTRY_KEY",
+        equipment_asset_key='RegistryKey<EquipmentAsset> = RegistryKey.of(EquipmentAssetKeys.REGISTRY_KEY, Identifier.of("<namespace>", "<asset>"))',
+        custom_material_imports=(
+            "net.minecraft.item.equipment.ArmorMaterial",
+            "net.minecraft.item.equipment.EquipmentAsset",
+            "net.minecraft.item.equipment.EquipmentAssetKeys",
+            "net.minecraft.registry.RegistryKey",
+            "net.minecraft.util.Identifier",
+        ),
     ),
     "mojang_26_2": EquipmentApiProfile(
         api_profile="mojang_26_2",
@@ -97,6 +123,15 @@ EQUIPMENT_API_PROFILES: Mapping[str, EquipmentApiProfile] = {
             "net.minecraft.world.item.ToolMaterial",
             "net.minecraft.world.item.equipment.ArmorMaterials",
             "net.minecraft.world.item.equipment.ArmorType",
+        ),
+        equipment_asset_registry="EquipmentAssets.ROOT_ID",
+        equipment_asset_key='ResourceKey<EquipmentAsset> = ResourceKey.create(EquipmentAssets.ROOT_ID, Identifier.fromNamespaceAndPath("<namespace>", "<asset>"))',
+        custom_material_imports=(
+            "net.minecraft.world.item.equipment.ArmorMaterial",
+            "net.minecraft.world.item.equipment.EquipmentAsset",
+            "net.minecraft.world.item.equipment.EquipmentAssets",
+            "net.minecraft.resources.ResourceKey",
+            "net.minecraft.resources.Identifier",
         ),
     ),
 }

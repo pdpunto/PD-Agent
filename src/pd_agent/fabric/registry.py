@@ -314,6 +314,10 @@ WEAPON_DEFINITION = _equipment_definition("weapon", {
 ARMOR_DEFINITION = _equipment_definition("armor", {
     "slot": {"type": "string", "enum": ("helmet", "chestplate", "leggings", "boots")},
     "material": {"type": "string"},
+    # A tinted armor piece gets its own look: an equipment asset and worn textures.
+    "equipment_asset": {"type": "object", "required": False},
+    "equipment_texture": {"type": "object", "required": False},
+    "equipment_leggings_texture": {"type": "object", "required": False},
 })
 
 _ENTITY_SPEC_PARAMETERS = (

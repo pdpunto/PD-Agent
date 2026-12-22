@@ -371,6 +371,9 @@ def _contract_targets_summary(contract: Any) -> str:
         client = spec.get("client_source_path")
         if isinstance(client, str) and client:
             paths.setdefault(client, "client source")
+        look = spec.get("equipment_asset")
+        if isinstance(look, Mapping) and isinstance(look.get("asset_path"), str):
+            paths.setdefault(look["asset_path"], "equipment asset")
         tab = spec.get("creative_tab")
         if isinstance(tab, str) and tab and isinstance(spec.get("item_id"), str):
             tabs[spec["item_id"]] = tab

@@ -345,7 +345,11 @@ def _vertical_c_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
         violations.append(_profile_violation("VERTICAL_C_EQUIPMENT_CALL_MISSING", relative, f"{family} item must be configured with {profile.settings_class}{call}...)", observed=code[:500], expected=call))
     material = str(spec.get("material"))
     constant = profile.armor_material_constant(material) if family == "armor" else profile.tool_material_constant(material)
-    if not re.search(re.escape(constant) + r"\b", code):
+    look = spec.get("equipment_asset") if family == "armor" else None
+    if isinstance(look, Mapping) and isinstance(look.get("asset_id"), str) and ":" in look["asset_id"]:
+        # The custom material may live in a shared class; the vanilla base is checked there.
+        violations.extend(_armor_look_violations(root, look, material, profile, relative, resource_roots))
+    elif not re.search(re.escape(constant) + r"\b", code):
         violations.append(_profile_violation("VERTICAL_C_MATERIAL_MISMATCH", relative, f"{family} item must use the vanilla material {constant}", observed=code[:500], expected=constant))
     if family == "armor":
         slot_constant = profile.armor_slot_constant(variant)
@@ -358,6 +362,44 @@ def _vertical_c_violations(root: Path, spec: Mapping[str, Any], resource_roots: 
         used = [name for name in foreign if name in code]
         if used:
             violations.append(_profile_violation("VERTICAL_C_API_PROFILE_MISMATCH", relative, f"source uses {other.api_profile} API names on a {profile.api_profile} platform", observed=used, expected=profile.settings_class))
+    return violations
+
+
+def _armor_look_violations(
+    root: Path, look: Mapping[str, Any], material: str, profile: Any, relative: str, resource_roots: tuple[Path, ...]
+) -> list[ValidationViolation]:
+    """A tinted armor piece needs its own material (vanilla values, own asset) and the equipment asset JSON."""
+    asset_id = str(look["asset_id"])
+    asset = asset_id.split(":", 1)[1]
+    violations: list[ValidationViolation] = []
+    sources = "\n".join(_JAVA_COMMENTS.sub("", text) for text in _main_java_sources(root))
+    base = profile.armor_material_constant(material)
+    needed = ("new ArmorMaterial(", base, profile.equipment_asset_registry, f'"{asset}"')
+    if not all(re.search(re.escape(name) + (r"\b" if name[-1].isalnum() else ""), sources) for name in needed):
+        violations.append(_profile_violation(
+            "VERTICAL_C_EQUIPMENT_ASSET_MISSING", relative,
+            f"tinted armor must use its own material with every {base} value and the equipment asset {asset_id}: "
+            + profile.custom_armor_material(material, asset_id)
+            + f" and configure the item with {asset.upper()}_MATERIAL",
+            observed=[name for name in needed if name not in sources], expected=list(needed),
+        ))
+    expected_json = {"layers": {layer: [{"texture": asset_id}] for layer in ("humanoid", "humanoid_leggings")}}
+    asset_relative, text = _vertical_d_read(root, look.get("asset_path"), resource_roots)
+    try:
+        layers = json.loads(text).get("layers") if text is not None else None
+    except (json.JSONDecodeError, AttributeError):
+        layers = None
+    valid = isinstance(layers, Mapping) and all(
+        isinstance(layers.get(layer), list)
+        and any(isinstance(entry, Mapping) and entry.get("texture") == asset_id for entry in layers[layer])
+        for layer in ("humanoid", "humanoid_leggings")
+    )
+    if not valid:
+        violations.append(_profile_violation(
+            "VERTICAL_C_EQUIPMENT_ASSET_INVALID", asset_relative,
+            f"equipment asset must exist at {asset_relative} as {json.dumps(expected_json)}; PD Agent already wrote its worn textures",
+            observed=layers, expected=expected_json,
+        ))
     return violations
 
 
