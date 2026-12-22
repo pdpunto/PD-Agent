@@ -81,15 +81,30 @@ Run 1 fix (`188c4ca`): each knowledge need now names the vanilla bases the
 request uses, so only their snippets are served. The per-turn knowledge
 budget also rises from 8 KB to 24 KB: eight domains render to about 17 KB.
 
+## Manual In-Game Test and Fixes
+
+The owner played the mods in a 1.21.11 client. That found gaps the dedicated
+server cannot see, all fixed on this branch:
+
+| Finding | Fix |
+| --- | --- |
+| Tools rendered purple-black | every item gets `assets/<ns>/items/<id>.json`, checked by PRE_BUILD (`e23bf3a`) |
+| No item or egg in any creative tab | vanilla-like tab per item through the Fabric API event, checked by PRE_BUILD (`e23bf3a`) |
+| Worn ruby helmet looked like diamond | tinted armor gets its own material (vanilla values, own equipment asset) and tinted worn textures (`6257588`) |
+| Two test mods shared one mod id | test setup only; the product bootstrap already takes a mod id |
+
+A combined `rubimod` (ruby, pickaxe, sword, helmet, ruby zombie, egg) then
+exposed three runtime gaps, also fixed: one malformed Codex answer ended the
+run (`3293925`, retry), mixed equipment+entity requests missed the equipment
+API, and the first prompt lacked the contract file paths (`d07abcb`). The
+final combined run on 1.21.11 was COMPLETE in 5 Codex calls with the first
+build green. In the game client the owner confirmed: red items and worn
+helmet, every item in its tab, and the zombie dropping rubies.
+
 ## Known Limitations and Follow-ups
 
-- Rendering is checked by PRE_BUILD only. The dedicated server never loads the
-  client entrypoint, so the tinted mob was not seen in a game client.
-- In both COMPLETE runs the first source files went to the existing mod
-  package instead of the contract paths. PRE_BUILD
-  (`VERTICAL_D_SOURCE_MISSING`, `VERTICAL_D_CLIENT_SOURCE_MISSING`) then
-  steered the model to the contract paths. The first copies stay in the
-  workspace as dead code. Follow-up: say the contract source paths more
-  firmly in the first prompt.
-- Worn armor and mob equipment keep the vanilla look (lot T limitation).
+- Item stats copy a vanilla material; the user cannot yet choose durability,
+  damage or defense.
+- The material cannot be obtained in survival except by recipe or drop: no
+  ore, world generation or smelting yet (next vertical).
 - Breeding a custom pig or cow yields a vanilla baby (non-goal).
