@@ -389,6 +389,12 @@ def _contract_targets_summary(contract: Any) -> str:
         "Put each Java class at its listed path (its package follows the folders) and do not duplicate the code in other packages:",
     ]
     lines.extend(f"- {role}: {path}" for path, role in sorted(paths.items(), key=lambda item: (not item[0].endswith(".java"), item[0])))
+    if any(path.endswith(".java") for path in paths):
+        lines.append(
+            "Call every Java class above that registers content from onInitialize() of the mod's main entrypoint "
+            "(the class under entrypoints.main in fabric.mod.json), e.g. MyOreBlock.initialize(); "
+            "Java never loads a class nobody calls, so its blocks and items would not exist in the game."
+        )
     if written:
         lines.append("PD Agent already wrote these data files from the vanilla model; never edit or delete them: " + ", ".join(sorted(set(written))))
     if tabs:

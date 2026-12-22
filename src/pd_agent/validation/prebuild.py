@@ -120,6 +120,86 @@ def _item_definition_violations(
     return []
 
 
+_REGISTERING_PROFILES = frozenset({
+    "vertical_b_resources_v1", "vertical_d_entity_v1", "vertical_e_block_v1", "vertical_e_data_v1",
+})
+_JAVA_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+
+
+def _java_code(text: str) -> str:
+    """Code that can load a class: comments, imports and the package line removed."""
+    code = _JAVA_COMMENT.sub(" ", text)
+    return "\n".join(line for line in code.splitlines() if not line.strip().startswith(("import ", "package ")))
+
+
+def _main_entrypoints(root: Path) -> list[str]:
+    try:
+        manifest = json.loads((root / "src/main/resources/fabric.mod.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    entries = manifest.get("entrypoints", {}).get("main", []) if isinstance(manifest, Mapping) else []
+    result = []
+    for entry in entries if isinstance(entries, list) else []:
+        value = entry.get("value") if isinstance(entry, Mapping) else entry
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z_][\w.$]*", value):
+            result.append(value.split("::", 1)[0])
+    return result
+
+
+def _initialization_violations(root: Path, validations: Any) -> list[ValidationViolation]:
+    """Every contract source that registers content must be reachable from the mod initializer.
+
+    Java runs a class's static registrations only when something loads the
+    class; a source nobody references from the `main` entrypoint registers
+    nothing and the game later misses its blocks and items.
+    """
+    sources: dict[str, str] = {}
+    for validation in validations if isinstance(validations, (list, tuple)) else ():
+        spec = validation.get("spec") if isinstance(validation, Mapping) else None
+        if isinstance(spec, Mapping) and spec.get("profile") in _REGISTERING_PROFILES and isinstance(spec.get("source_path"), str):
+            path = root / spec["source_path"]
+            if path.is_file():
+                sources[spec["source_path"]] = path.read_text(encoding="utf-8", errors="replace")
+    entrypoints = _main_entrypoints(root)
+    java_root = root / "src" / "main" / "java"
+    if not sources or not entrypoints or not java_root.is_dir():
+        return []
+    entry_files = [java_root / (name.replace(".", "/") + ".java") for name in entrypoints]
+    entry_files = [path for path in entry_files if path.is_file()]
+    if not entry_files:
+        return []
+    classes = {path.stem: path for path in java_root.rglob("*.java")}
+    reached = {path.stem for path in entry_files}
+    pending = list(entry_files)
+    while pending:
+        code = _java_code(pending.pop().read_text(encoding="utf-8", errors="replace"))
+        for name, path in classes.items():
+            if name not in reached and re.search(rf"\b{re.escape(name)}\b", code):
+                reached.add(name)
+                pending.append(path)
+    missing = [
+        path for path, text in sorted(sources.items())
+        if Path(path).stem not in reached and re.search(r"Registry\.register|BiomeModifications\.", text)
+    ]
+    if not missing:
+        return []
+    entry = entry_files[0].relative_to(root).as_posix()
+    calls = []
+    for path in missing:
+        package = re.search(r"^\s*package\s+([\w.]+)\s*;", sources[path], re.M)
+        qualified = f"{package.group(1)}.{Path(path).stem}" if package else Path(path).stem
+        calls.append(f"{qualified}.initialize();")
+    return [_profile_violation(
+        "REGISTRATION_NOT_INITIALIZED",
+        entry,
+        "these sources register content but nothing loads them when the mod starts, so the game never sees "
+        "their blocks and items: give each class `public static void initialize() {}` (keep its registrations) "
+        f"and call them from onInitialize() in {entry}: " + " ".join(calls),
+        observed=sorted(missing),
+        expected=calls,
+    )]
+
+
 def _main_java_sources(root: Path) -> list[str]:
     source_root = root / "src" / "main" / "java"
     if not source_root.is_dir():
@@ -965,6 +1045,8 @@ class PreBuildWorkspaceValidator:
                     violations.extend(_vertical_e_block_violations(root, validation["spec"], self.resource_roots))
                 if profile == "vertical_e_data_v1":
                     violations.extend(_vertical_e_data_violations(root, validation["spec"], self.resource_roots))
+
+        violations.extend(_initialization_violations(root, data.get("validation_requirements", ())))
 
         # A model or recipe path has one deterministic owner; shared lang files
         # intentionally remain valid for multiple item entries.
