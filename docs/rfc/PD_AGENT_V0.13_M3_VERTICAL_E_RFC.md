@@ -43,19 +43,35 @@ non-goal here.
   "material": {
     "id": "sapphire",
     "display_name": "Sapphire",
-    "kind": "gem",
-    "model": "diamond",
     "tint": "#2050C8",
     "include": ["tools", "weapons", "armor"]
   }
 }
 ```
 
-- `model` defaults to `diamond` for gems and `iron` for metals.
+- PD Agent picks `kind` and `model` itself from what the user asked; the user
+  never has to know the vanilla models. Both fields are only optional
+  overrides. See "Choosing the Model".
 - `include` lists the equipment families. The future UI asks the user; until
   then all three are the default.
 - Stats copy the model material. Custom stats (slider form) are a later
   vertical.
+
+## Choosing the Model
+
+The user only names the material. PD Agent decides which vanilla material it
+resembles most:
+
+1. A curated table of known materials, deterministic and free. Examples:
+   sapphire, ruby, topaz -> gem like diamond; jade, opal -> gem like
+   emerald (rare, single blocks); tin, lead -> metal like copper; silver,
+   platinum -> metal like gold; titanium, cobalt -> metal like iron.
+2. A material missing from the table ("moon crystal") is classified by the
+   model provider, which must answer one of the bounded kinds and models
+   with a one-line reason.
+3. PD Agent always tells the user what it chose and why ("Sapphire spawns
+   like diamond: deep layers, rare, needs an iron pickaxe"), and the user
+   may override `kind` or `model`.
 
 ## Expansion
 
@@ -100,7 +116,7 @@ checks both.
 | E2 | Vanilla data reader: read and rename model files from the jar on both platforms |
 | E3 | `fabric.ore_block` and `fabric.storage_block`: resolver, PRE_BUILD, Brain |
 | E4 | `fabric.ore_feature` and `fabric.smelting`: resolver, PRE_BUILD, Brain |
-| E5 | Material expander: one `material` request becomes the full composition |
+| E5 | Material expander: PD Agent chooses kind and model (table, then provider), explains the choice, and expands one `material` request into the full composition |
 | E6 | Runtime probes: blocks, loot, tags, feature registered and placed in the biome |
 | E7 | Codex E2E on both platforms and a manual in-game test (find the ore, mine it with and without Silk Touch, smelt, craft) |
 
