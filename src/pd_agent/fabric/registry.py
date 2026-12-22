@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .capabilities import CapabilityDefinition, CapabilityModelError
+from .creative_tabs import CREATIVE_TABS
 
 
 class DuplicateCapabilityError(CapabilityModelError):
@@ -181,6 +182,7 @@ ITEM_DEFINITION = _definition(
         "item_id": {"type": "string", "format": "identifier"},
         "display_name": {"type": "string", "required": False},
         "settings": {"type": "object", "required": False},
+        "creative_tab": {"type": "string", "enum": CREATIVE_TABS, "required": False},
         "source_path": {"type": "string", "required": False},
         "resource_paths": {"type": "object", "required": False},
     },
@@ -194,6 +196,7 @@ ITEM_DEFINITION = _definition(
             "item_id": {"$parameter": "item_id"},
             "display_name": {"$parameter": "display_name"},
             "settings": {"$parameter": "settings"},
+            "creative_tab": {"$parameter": "creative_tab"},
             "source_path": {"$parameter": "source_path"},
         },
     },),
@@ -209,6 +212,8 @@ ITEM_ASSETS_DEFINITION = _definition(
         "texture_strategy": {"type": "string", "enum": ("REUSE", "DERIVE", "GENERATE")},
         "texture_reference": {"type": "string", "required": False},
         "texture_path": {"type": "string", "required": False},
+        "texture_source": {"type": "string", "required": False},
+        "tint": {"type": "string", "required": False},
         "resource_paths": {"type": "object"},
         "mutation_paths": {"type": "array", "required": False},
     },
@@ -228,6 +233,8 @@ ITEM_ASSETS_DEFINITION = _definition(
             "texture_strategy": {"$parameter": "texture_strategy"},
             "texture_reference": {"$parameter": "texture_reference"},
             "texture_path": {"$parameter": "texture_path"},
+            "texture_source": {"$parameter": "texture_source"},
+            "tint": {"$parameter": "tint"},
             "resource_paths": {"$parameter": "resource_paths"},
         },
     },),
@@ -307,11 +314,61 @@ WEAPON_DEFINITION = _equipment_definition("weapon", {
 ARMOR_DEFINITION = _equipment_definition("armor", {
     "slot": {"type": "string", "enum": ("helmet", "chestplate", "leggings", "boots")},
     "material": {"type": "string"},
+    # A tinted armor piece gets its own look: an equipment asset and worn textures.
+    "equipment_asset": {"type": "object", "required": False},
+    "equipment_texture": {"type": "object", "required": False},
+    "equipment_leggings_texture": {"type": "object", "required": False},
 })
+
+_ENTITY_SPEC_PARAMETERS = (
+    "namespace", "entity_id", "display_name", "base", "attributes", "drops", "spawn_egg_item_id", "natural_spawn",
+    "source_path", "client_source_path", "loot_table_path", "api_profile",
+    "texture_strategy", "texture_source", "tint", "texture_reference", "texture_path", "spawn_egg_texture",
+)
+ENTITY_DEFINITION = _definition(
+    "fabric.entity",
+    parameter_schema={
+        "namespace": {"type": "string", "format": "identifier"},
+        "entity_id": {"type": "string", "format": "identifier"},
+        "display_name": {"type": "string", "required": False},
+        "base": {"type": "string", "enum": ("zombie", "spider", "pig", "cow")},
+        "attributes": {"type": "object"},
+        "drops": {"type": "array", "required": False},
+        "spawn_egg_item_id": {"type": "string", "format": "identifier", "required": False},
+        "natural_spawn": {"type": "object", "required": False},
+        "api_profile": {"type": "string", "enum": ("yarn_1_21_11", "mojang_26_2")},
+        "source_path": {"type": "string"},
+        "client_source_path": {"type": "string"},
+        "loot_table_path": {"type": "string", "required": False},
+        "texture_strategy": {"type": "string", "enum": ("DERIVE",), "required": False},
+        "texture_source": {"type": "string", "required": False},
+        "tint": {"type": "string", "required": False},
+        "texture_reference": {"type": "string", "required": False},
+        "texture_path": {"type": "string", "required": False},
+        "spawn_egg_texture": {"type": "object", "required": False},
+        "mutation_paths": {"type": "array"},
+    },
+    requirements=(
+        {"key": "entity-registration", "description": "the entity type is registered with its vanilla base and attributes"},
+        {"key": "entity-rendering", "description": "a client entrypoint registers the vanilla base renderer"},
+        {"key": "entity-resources", "description": "language entry, loot table and spawn egg resources are present"},
+    ),
+    validations=({
+        "key": "build", "kind": "build",
+        "requirement_keys": ("entity-registration", "entity-rendering", "entity-resources"),
+        "spec": {"profile": "vertical_d_entity_v1", **{key: {"$parameter": key} for key in _ENTITY_SPEC_PARAMETERS}},
+    },),
+    mutation_expectations=(
+        {"key": "source", "role": "source", "path_parameter": "source_path"},
+        {"key": "client-source", "role": "source", "path_parameter": "client_source_path"},
+        {"key": "resource", "role": "resource", "paths_parameter": "mutation_paths"},
+    ),
+)
 
 FOUNDATION_DEFINITIONS = (
     BLOCK_DEFINITION, BLOCK_ITEM_DEFINITION, BLOCK_ASSETS_DEFINITION, RECIPE_DEFINITION,
     ITEM_DEFINITION, ITEM_ASSETS_DEFINITION, TOOL_DEFINITION, WEAPON_DEFINITION, ARMOR_DEFINITION,
+    ENTITY_DEFINITION,
 )
 
 
@@ -322,6 +379,7 @@ def foundation_capability_registry() -> CapabilityRegistry:
 
 __all__ = [
     "ARMOR_DEFINITION",
+    "ENTITY_DEFINITION",
     "TOOL_DEFINITION",
     "WEAPON_DEFINITION",
     "BLOCK_ASSETS_DEFINITION",

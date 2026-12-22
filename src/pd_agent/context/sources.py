@@ -85,6 +85,17 @@ class RunContextSource:
                 },
             ),
         ]
+        targets = _contract_targets_summary(run_state.task_contract)
+        if targets:
+            items.append(
+                ContextItem.from_text(
+                    source=self.name,
+                    priority=32,
+                    label="contract-targets",
+                    content=targets,
+                    metadata={"task_id": run_state.task_contract.task_id},
+                )
+            )
         if run_state.build_results:
             latest = run_state.build_results[-1]
             items.append(
@@ -340,3 +351,42 @@ def _excerpt_lines(text: str, max_lines: int) -> str:
     if len(lines) <= max_lines:
         return "\n".join(lines)
     return "\n".join(lines[:max_lines] + ["..."])
+
+
+def _contract_targets_summary(contract: Any) -> str:
+    """The exact files the contract validates, so the model writes them first time.
+
+    Without this list the model picked its own package, PRE_BUILD then asked for
+    the contract paths, and the abandoned copies broke the build.
+    """
+    if contract is None:
+        return ""
+    paths: dict[str, str] = {}
+    for expectation in contract.mutation_expectations:
+        if expectation.path and expectation.required:
+            paths.setdefault(expectation.path, expectation.role)
+    tabs: dict[str, str] = {}
+    for requirement in contract.validation_requirements:
+        spec = requirement.spec
+        client = spec.get("client_source_path")
+        if isinstance(client, str) and client:
+            paths.setdefault(client, "client source")
+        look = spec.get("equipment_asset")
+        if isinstance(look, Mapping) and isinstance(look.get("asset_path"), str):
+            paths.setdefault(look["asset_path"], "equipment asset")
+        tab = spec.get("creative_tab")
+        if isinstance(tab, str) and tab and isinstance(spec.get("item_id"), str):
+            tabs[spec["item_id"]] = tab
+        egg = spec.get("spawn_egg_item_id")
+        if isinstance(egg, str) and egg:
+            tabs[egg.split(":")[-1]] = "spawn_eggs"
+    if not paths:
+        return ""
+    lines = [
+        "Write exactly these contract files; the validator checks these paths.",
+        "Put each Java class at its listed path (its package follows the folders) and do not duplicate the code in other packages:",
+    ]
+    lines.extend(f"- {role}: {path}" for path, role in sorted(paths.items(), key=lambda item: (not item[0].endswith(".java"), item[0])))
+    if tabs:
+        lines.append("Creative tab of each item: " + ", ".join(f"{item_id} -> {tab}" for item_id, tab in sorted(tabs.items())))
+    return "\n".join(lines)

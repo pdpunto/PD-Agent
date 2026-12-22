@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -46,13 +47,13 @@ _DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
     ("block_item", "block item", KnowledgeType.PATTERN, "A BlockItem is a distinct item registry entry associated with the intended Block."),
     ("blockstate_asset", "blockstate", KnowledgeType.PATTERN, "A blockstate resource maps the block identifier to a bounded block model reference."),
     ("block_model_asset", "block model", KnowledgeType.PATTERN, "A block model uses a bounded parent or texture reference for the block resource."),
-    ("item_model_asset", "item model", KnowledgeType.PATTERN, "An item model references the associated BlockItem resource using the platform-valid form."),
-    ("texture_reference", "texture", KnowledgeType.PATTERN, "REUSE, DERIVE and GENERATE are bounded asset strategies; REUSE needs a valid reference."),
+    ("item_model_asset", "item model", KnowledgeType.PATTERN, "An item model references the associated BlockItem resource using the platform-valid form. Every item also needs the item definition assets/<namespace>/items/<item_id>.json = {\"model\": {\"type\": \"minecraft:model\", \"model\": \"<namespace>:item/<item_id>\"}}; without it the item renders as the purple-black missing texture."),
+    ("texture_reference", "texture", KnowledgeType.PATTERN, "REUSE, DERIVE and GENERATE are bounded asset strategies; REUSE needs a valid reference. With DERIVE and a tint, PD Agent itself writes the tinted PNG before you start; never write or edit PNG files, only point the item model at the contract texture_reference (\"textures\": {\"layer0\": \"<namespace>:item/<item_id>\"})."),
     ("recipe_resource", "recipe", KnowledgeType.CONCEPT, "A recipe is a bounded data resource with namespace, ingredients, result and positive count."),
     ("vertical_b_items", "standalone item", KnowledgeType.CAPABILITY, "A standalone Fabric item is a bounded registry capability independent of a BlockItem."),
     ("item_registration", "item registration", KnowledgeType.API, "A standalone item uses a stable identifier and is registered during Fabric initialization."),
     ("item_settings", "Item.Settings", KnowledgeType.PATTERN, "Item.Settings carries only bounded, platform-compatible settings for the item declaration."),
-    ("item_assets", "item assets", KnowledgeType.PATTERN, "An item model, language entry and bounded texture strategy provide the standalone item resources."),
+    ("item_assets", "item assets", KnowledgeType.PATTERN, "An item model, language entry and bounded texture strategy provide the standalone item resources. Every item also needs the item definition assets/<namespace>/items/<item_id>.json = {\"model\": {\"type\": \"minecraft:model\", \"model\": \"<namespace>:item/<item_id>\"}}; without it the item renders as the purple-black missing texture."),
     ("item_resource", "item resource", KnowledgeType.PATTERN, "Standalone item resources stay under the namespace assets path and use the declared item identifier."),
     ("recipe_ingredients", "recipe ingredients", KnowledgeType.PATTERN, "Recipe ingredients preserve vanilla registry references and explicit own-task item references. On both certified platforms each ingredient is a plain namespaced id string such as \"minecraft:stick\" (shapeless: an \"ingredients\" list of strings; shaped: \"key\" values are strings), never an {\"item\": ...} object."),
     ("platform_versioning", "platform versioning", KnowledgeType.CONCEPT, "Fabric item and recipe APIs are selected against the exact Minecraft, Loader, API and mappings environment."),
@@ -62,14 +63,25 @@ _VERTICAL_C_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
     ("vertical_c_composition", "tool weapon armor", KnowledgeType.CAPABILITY, "Tool, Weapon and Armor are semantics composed over exactly one registered fabric.item; the item keeps its registration identity."),
     ("tool_semantics", "tool", KnowledgeType.API, "A Tool is a plain Item configured with the settings helper named after its subtype (pickaxe, axe, shovel, hoe) taking a vanilla ToolMaterial, attack damage and attack speed; the material supplies durability, repair tag, enchantability and mining rules."),
     ("weapon_semantics", "weapon", KnowledgeType.API, "A sword-like Weapon is a plain Item configured with the sword settings helper taking a vanilla ToolMaterial, attack damage and attack speed; effective damage adds the material attack bonus."),
-    ("armor_semantics", "armor", KnowledgeType.API, "Armor is a plain Item configured with the humanoid armor settings helper taking a vanilla ArmorMaterial and one of HELMET, CHESTPLATE, LEGGINGS or BOOTS; the material and slot supply durability, defense, toughness, equip slot and repair tag."),
+    ("armor_semantics", "armor", KnowledgeType.API, "Armor is a plain Item configured with the humanoid armor settings helper taking a vanilla ArmorMaterial and one of HELMET, CHESTPLATE, LEGGINGS or BOOTS; the material and slot supply durability, defense, toughness, equip slot and repair tag. When the contract armor spec has an equipment_asset, the worn armor must look tinted: build the custom_armor_material (every value of the vanilla material, own equipment asset) once, use it instead of the vanilla constant, and write the equipment asset JSON {\"layers\": {\"humanoid\": [{\"texture\": \"<asset_id>\"}], \"humanoid_leggings\": [{\"texture\": \"<asset_id>\"}]}}; PD Agent writes the worn textures."),
     ("equipment_materials", "equipment materials", KnowledgeType.CONCEPT, "Only vanilla materials are used: tool materials wood, stone, copper, iron, gold, diamond, netherite; armor materials leather, copper, chain, iron, gold, diamond, netherite. Vanilla armor materials need no equipment asset resource."),
-    ("equipment_assets_recipes", "equipment assets and recipes", KnowledgeType.PATTERN, "Equipment items reuse the standalone item model, language entry and texture strategy, and ordinary crafting recipes whose output is the equipment item."),
-    ("equipment_platform_api", "equipment platform api", KnowledgeType.CONCEPT, "Equipment source must use the exact API names of the resolved platform profile."),
+    ("equipment_assets_recipes", "equipment assets and recipes", KnowledgeType.PATTERN, "Equipment items reuse the standalone item model, language entry and texture strategy, and ordinary crafting recipes whose output is the equipment item. Every item also needs the item definition assets/<namespace>/items/<item_id>.json = {\"model\": {\"type\": \"minecraft:model\", \"model\": \"<namespace>:item/<item_id>\"}}; without it the item renders as the purple-black missing texture."),
+    ("equipment_platform_api", "equipment platform api", KnowledgeType.CONCEPT, "Equipment source must use the exact API names of the resolved platform profile. A tool, weapon or armor piece is a plain Item whose settings call the family helper (tool_call, weapon_call, armor_call) with a vanilla material constant; never subclass removed classes such as ArmorItem, PickaxeItem or SwordItem."),
+)
+_VERTICAL_D_DOMAINS: tuple[tuple[str, str, KnowledgeType, str], ...] = (
+    ("vertical_d_composition", "basic mob", KnowledgeType.CAPABILITY, "A basic mob is a subclass of one vanilla base (zombie, spider, pig or cow) that keeps the vanilla AI, model and sounds. Put the entity class with its registration in the main source path of the contract, call a static register method of it from ModInitializer.onInitialize, and put the renderer in the contract client source class (a ClientModInitializer) listed under \"client\" in fabric.mod.json entrypoints. Items of the same task (for example a drop item) are registered as standalone items. PD Agent writes tinted PNG textures before you start; never write or edit PNG files."),
+    ("entity_registration", "entity registration", KnowledgeType.API, "Register the EntityType once, statically, with the platform builder, the vanilla size of the base and a registry key built from the namespace and entity id; the constructor takes the EntityType and the world and calls super. Use the listed imports; on 26.2 vanilla entity type constants live in EntityTypes, not EntityType."),
+    ("entity_attributes", "entity attributes", KnowledgeType.API, "Default attributes are registered once with FabricDefaultAttributeRegistry.register from the vanilla attribute builder of the base; .add(<attribute>, <value>) overrides only the declared attributes, the rest keep vanilla values."),
+    ("entity_rendering", "entity rendering", KnowledgeType.API, "The client entrypoint registers the vanilla renderer of the base for the new type. With a tint, an anonymous renderer subclass overrides the texture method to return <namespace>:textures/entity/<entity_id>.png; without a tint the vanilla renderer is used unchanged."),
+    ("entity_drops", "entity drops", KnowledgeType.PATTERN, "Drops are an entity loot table at data/<namespace>/loot_table/entities/<entity_id>.json: {\"type\": \"minecraft:entity\", \"pools\": [...]} with one pool per drop, an item entry {\"type\": \"minecraft:item\", \"name\": \"<item id>\"} and a minecraft:set_count function with a uniform count from min to max. The entity type finds it by default; no Java code is needed. Recipe ingredients are plain namespaced id strings."),
+    ("spawn_egg", "spawn egg", KnowledgeType.PATTERN, "The spawn egg is a SpawnEggItem registered in the entity class after the type, built from item settings with the spawnEgg(TYPE) call and the item registry key. Resources: models/item/<egg>.json (parent minecraft:item/generated, layer0 the contract egg texture), items/<egg>.json ({\"model\": {\"type\": \"minecraft:model\", \"model\": \"<namespace>:item/<egg>\"}}) and the item.<namespace>.<egg> language entry next to entity.<namespace>.<entity_id>. Add the egg to the spawn_eggs creative tab with the creative_tab call of the item registration api."),
+    ("natural_spawn", "natural spawn", KnowledgeType.API, "Natural spawning uses BiomeModifications.addSpawn with the biome selector of the declared dimension, the spawn group of the base, the type, the declared weight and group sizes, called once during initialization."),
+    ("entity_platform_api", "entity platform api", KnowledgeType.CONCEPT, "Entity source must use the exact API names and imports of the resolved platform profile; on 26.2 vanilla entity type constants live in EntityTypes, not EntityType."),
 )
 _VERTICAL_C_KEYS = frozenset(item[0] for item in _VERTICAL_C_DOMAINS)
+_VERTICAL_D_KEYS = frozenset(item[0] for item in _VERTICAL_D_DOMAINS)
 _VERTICAL_B_KEYS = frozenset(item[0] for item in _DOMAINS[8:])
-_ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS)
+_ALL_DOMAINS = (*_DOMAINS, *_VERTICAL_C_DOMAINS, *_VERTICAL_D_DOMAINS)
 
 
 # Registration verified by real builds and runtime harness runs on each platform.
@@ -103,12 +115,21 @@ _ITEM_REGISTRATION_RULES = (
     "Set the registry key on the settings before the Item is constructed; otherwise startup fails with 'Item id not set'.",
     "Equipment helpers chain on the same settings object before the key is set.",
     "Reference every item class from ModInitializer.onInitialize so its static registration runs.",
+    "Registering does not show an item in the creative inventory: during initialization add each item to the creative_tab of its contract spec (tools, combat, ingredients, spawn_eggs...) with the creative_tab call, naming the item field <ITEM_ID> in upper case.",
 )
 
 
 def _item_registration_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
+    # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
+    from pd_agent.fabric.creative_tabs import CREATIVE_TAB_API, CREATIVE_TAB_CONSTANTS
+
     family = "yarn" if environment.mappings_namespace == "yarn" else "mojang"
-    return {**_ITEM_REGISTRATION_API[family], "rules": list(_ITEM_REGISTRATION_RULES)}
+    creative_tab = {
+        "imports": list(CREATIVE_TAB_API[family]["imports"]),
+        "call": CREATIVE_TAB_API[family]["add_to_tab"],
+        "tabs": dict(CREATIVE_TAB_CONSTANTS[family]),
+    }
+    return {**_ITEM_REGISTRATION_API[family], "creative_tab": creative_tab, "rules": list(_ITEM_REGISTRATION_RULES)}
 
 
 def _equipment_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
@@ -127,9 +148,46 @@ def _equipment_api(environment: KnowledgeEnvironment) -> dict[str, Any]:
             f"{profile.armor_material_constant('iron')}, {profile.armor_slot_constant('helmet')})"
         ),
         "chain_armor_material": profile.armor_material_constant("chain"),
+        "custom_armor_material": profile.custom_armor_material("iron", "<namespace>:<asset>"),
+        "custom_armor_material_imports": list(profile.custom_material_imports),
         "armor_slot_class": profile.armor_slot_class,
         "imports": list(profile.imports),
     }
+
+
+_ENTITY_DOMAIN_KEYS: dict[str, tuple[str, ...]] = {
+    "entity_registration": ("entity_class", "entity_type_key", "entity_type_register", "imports"),
+    "entity_attributes": ("attributes_register", "attribute_constants"),
+    "entity_rendering": ("client_renderer", "client_renderer_tinted"),
+    "spawn_egg": ("spawn_egg_register",),
+    "natural_spawn": ("natural_spawn", "dimension_selectors"),
+    "entity_platform_api": ("imports",),
+}
+
+
+def _entity_api(environment: KnowledgeEnvironment, domain: str, hints: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The slice of the exact per-platform entity snippets one domain needs, from the single Fabric table.
+
+    A need may name the requested bases with `base:<name>` hints; only those are served.
+    """
+    # Imported lazily: pd_agent.fabric imports the Brain through orchestration.
+    from pd_agent.fabric.entities import ENTITY_BASES, entity_api_snippets
+
+    api_profile = "yarn_1_21_11" if environment.mappings_namespace == "yarn" else "mojang_26_2"
+    wanted = [base for base in ENTITY_BASES if f"base:{base}" in hints] or list(ENTITY_BASES)
+    snippets = {base: entity_api_snippets(api_profile, base) for base in wanted}
+    api: dict[str, Any] = {"api_profile": api_profile}
+    for key in _ENTITY_DOMAIN_KEYS[domain]:
+        values = {base: snippet[key] for base, snippet in snippets.items()}
+        if key == "imports":
+            api[key] = sorted({name for names in values.values() for name in names})
+        elif len({json.dumps(value, sort_keys=True) for value in values.values()}) == 1:
+            api[key] = next(iter(values.values()))
+        else:
+            api[key] = values
+    if domain == "entity_registration":
+        api["item_registration"] = _item_registration_api(environment)
+    return api
 
 
 @dataclass(slots=True)
@@ -177,6 +235,8 @@ class FabricVerticalAKnowledgeSource:
             content["api"] = _equipment_api(need.environment)
         if key in {"item_registration", "item_settings"}:
             content["api"] = _item_registration_api(need.environment)
+        if key in _ENTITY_DOMAIN_KEYS:
+            content["api"] = _entity_api(need.environment, key, tuple(need.hints))
         provenance = KnowledgeProvenance(
             source_id=self.source_id,
             source_kind=self.source_kind,
@@ -196,7 +256,11 @@ class FabricVerticalAKnowledgeSource:
             provenance=provenance,
             metadata={
                 "record_identity": hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest(),
-                "capability": "vertical_c" if key in _VERTICAL_C_KEYS else "vertical_b" if key in _VERTICAL_B_KEYS else "vertical_a",
+                "capability": (
+                    "vertical_d" if key in _VERTICAL_D_KEYS
+                    else "vertical_c" if key in _VERTICAL_C_KEYS
+                    else "vertical_b" if key in _VERTICAL_B_KEYS else "vertical_a"
+                ),
             },
             version_sensitive=True,
         )

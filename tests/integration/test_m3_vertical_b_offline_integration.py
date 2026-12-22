@@ -47,6 +47,10 @@ def _materialize_workspace(root: Path, contract) -> None:  # noqa: ANN001
             model = root / paths["item_model"]
             model.parent.mkdir(parents=True, exist_ok=True)
             model.write_text(json.dumps({"parent": "minecraft:item/generated"}), encoding="utf-8")
+        if "item_definition" in paths:
+            definition = root / paths["item_definition"]
+            definition.parent.mkdir(parents=True, exist_ok=True)
+            definition.write_text(json.dumps({"model": {"type": "minecraft:model", "model": f"examplemod:item/{spec['item_id']}"}}), encoding="utf-8")
         if "lang" in paths:
             lang = root / paths["lang"]
             lang.parent.mkdir(parents=True, exist_ok=True)

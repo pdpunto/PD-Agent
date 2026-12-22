@@ -77,9 +77,13 @@ class CodexCliProvider(ProviderRecoveryAdapter, ModelProvider):
         executable: str | None = None,
         timeout_seconds: float = 600.0,
         runner: Runner | None = None,
+        max_attempts: int = 3,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+        self.max_attempts = max_attempts
         self.model = model or DEFAULT_CODEX_MODEL
         self.executable = executable or shutil.which("codex")
         if not self.executable:
@@ -95,6 +99,17 @@ class CodexCliProvider(ProviderRecoveryAdapter, ModelProvider):
         return ProviderRecoveryCapabilities.none("codex")
 
     def execute(self, request: AgentRequest) -> AgentResponse:
+        # Codex now and then answers with malformed JSON or exits early; one bad
+        # answer must not end the whole run, so retryable failures are retried.
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                return self._execute_once(request)
+            except ProviderError as error:
+                if not error.retryable or attempt == self.max_attempts:
+                    raise
+        raise AssertionError("unreachable")
+
+    def _execute_once(self, request: AgentRequest) -> AgentResponse:
         model = str(request.model_config.get("model") or self.model)
         prompt = self.build_prompt(request)
         with tempfile.TemporaryDirectory(prefix="pd-agent-codex-") as scratch:

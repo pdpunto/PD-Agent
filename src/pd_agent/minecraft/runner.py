@@ -40,6 +40,7 @@ from .contracts import (
     validate_tag_membership_profile,
     validate_recipe_match_profile,
     validate_item_equipment_semantics_profile,
+    validate_entity_semantics_profile,
     validate_recipe_loaded_profile,
     validate_loot_result_profile,
     validate_block_item_association_profile,
@@ -273,6 +274,31 @@ def _item_equipment_semantics_properties(params: Mapping[str, Any]) -> tuple[str
     return (item_id, str(semantic["family"]), str(variant), str(semantic["material"]), attack_damage, attack_speed)
 
 
+ENTITY_SEMANTICS_PROPERTY_NAMES = ("pd.agent.observationEntityId", "pd.agent.observationEntityBase", "pd.agent.observationEntitySpawnGroup", "pd.agent.observationEntityAttributes", "pd.agent.observationEntityDrops", "pd.agent.observationEntitySpawnEgg", "pd.agent.observationEntitySpawn")
+
+
+def _entity_semantics_properties(params: Mapping[str, Any]) -> tuple[str, str, str, str, str, str, str]:
+    """Flatten one ENTITY_SEMANTICS request into harness system properties (no shell quoting needed)."""
+    entity_id = str(params.get("entity_id", "")).strip()
+    semantic = {key: value for key, value in params.items() if key != "entity_id"}
+    validate_entity_semantics_profile({"kind": "entity", "entity_id": entity_id}, semantic)
+    attributes = ",".join(f"{name}={float(value)!r}" for name, value in sorted(semantic["attributes"].items())) or "none"
+    spawn = semantic.get("natural_spawn")
+    spawn_value = (
+        f"{spawn['dimension']},{spawn['weight']},{spawn.get('min_group', 1)},{spawn.get('max_group', 1)}"
+        if isinstance(spawn, Mapping) and spawn else "none"
+    )
+    return (
+        entity_id,
+        str(semantic["base"]),
+        str(semantic["spawn_group"]),
+        attributes,
+        "true" if semantic["drops"] else "false",
+        str(semantic.get("spawn_egg_item_id") or "none"),
+        spawn_value,
+    )
+
+
 def _recipe_loaded_properties(params: Mapping[str, Any]) -> tuple[str]:
     recipe_id = str(params.get("recipe_id", "")).strip()
     validate_recipe_loaded_profile({"kind": "recipe", "recipe_id": recipe_id}, {})
@@ -397,6 +423,8 @@ class MinecraftTestRunner:
             _recipe_loaded_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS:
             _item_equipment_semantics_properties(spec.observation_params)
+        elif spec.observation_type is MinecraftObservationType.ENTITY_SEMANTICS:
+            _entity_semantics_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.LOOT_RESULT:
             _loot_result_properties(spec.observation_params)
         elif spec.observation_type is MinecraftObservationType.BLOCK_ITEM_ASSOCIATION:
@@ -541,6 +569,11 @@ class MinecraftTestRunner:
                     _item_equipment_semantics_properties(spec.observation_params),
                 ))
                 if spec.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS
+                else ()
+            ),
+            *(
+                tuple(zip(ENTITY_SEMANTICS_PROPERTY_NAMES, _entity_semantics_properties(spec.observation_params)))
+                if spec.observation_type is MinecraftObservationType.ENTITY_SEMANTICS
                 else ()
             ),
             *(
@@ -836,6 +869,7 @@ class MinecraftTestRunner:
                 MinecraftObservationType.BLOCK_ITEM_ASSOCIATION,
                 MinecraftObservationType.RECIPE_LOADED,
                 MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS,
+                MinecraftObservationType.ENTITY_SEMANTICS,
             }:
                 raise MinecraftTestValidationError("unsupported multi-observation request type")
             selector = request.selector
@@ -855,6 +889,9 @@ class MinecraftTestRunner:
             elif request.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS:
                 validate_item_equipment_semantics_profile(selector, request.parameters)
                 observation_params = {"item_id": selector["item_id"], **request.parameters}
+            elif request.observation_type is MinecraftObservationType.ENTITY_SEMANTICS:
+                validate_entity_semantics_profile(selector, request.parameters)
+                observation_params = {"entity_id": selector["entity_id"], **request.parameters}
             else:
                 validate_recipe_loaded_profile(selector, {})
                 observation_params = {"recipe_id": selector["recipe_id"]}
@@ -1144,6 +1181,14 @@ class MinecraftTestRunner:
                     )
                 )
                 if result.spec.observation_type is MinecraftObservationType.ITEM_EQUIPMENT_SEMANTICS
+                else ()
+            ),
+            *(
+                tuple(
+                    f"-P{name}={value}"
+                    for name, value in zip(ENTITY_SEMANTICS_PROPERTY_NAMES, _entity_semantics_properties(result.spec.observation_params))
+                )
+                if result.spec.observation_type is MinecraftObservationType.ENTITY_SEMANTICS
                 else ()
             ),
             *(
@@ -1628,6 +1673,28 @@ class MinecraftTestRunner:
                     ),),
                     error=(None if functional_test_result == "PASS" else {
                         "code": str(harness_result.get("error_code") or "EQUIPMENT_SEMANTICS_MISMATCH"), "message": reason
+                    }),
+                )
+                metadata["observation_result"] = observation.to_dict()
+            elif str(result_type).upper() == MinecraftObservationType.ENTITY_SEMANTICS.value:
+                observation = ObservationResult(
+                    observation_id=contract_observation_id,
+                    observation_type=MinecraftObservationType.ENTITY_SEMANTICS,
+                    status=(
+                        MinecraftObservationStatus.PASS
+                        if functional_test_result == "PASS"
+                        else MinecraftObservationStatus(functional_test_result)
+                    ),
+                    expected={"semantics_match": True},
+                    actual=dict(harness_result.get("observation_actual", {})),
+                    phase="RUNTIME",
+                    evidence_refs=(MinecraftEvidenceReference(
+                        kind=MinecraftEvidenceKind.OBSERVATION,
+                        ref="harness-result.json",
+                        phase="RUNTIME",
+                    ),),
+                    error=(None if functional_test_result == "PASS" else {
+                        "code": str(harness_result.get("error_code") or "ENTITY_SEMANTICS_MISMATCH"), "message": reason
                     }),
                 )
                 metadata["observation_result"] = observation.to_dict()

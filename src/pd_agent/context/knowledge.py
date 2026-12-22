@@ -591,7 +591,8 @@ class KnowledgeContextSource:
 
     selector: KnowledgeSelector = field(default_factory=KnowledgeSelector)
     max_items: int = 5
-    max_context_bytes: int = 8_192
+    # Eight curated domains with exact platform snippets render to ~17 KB (Vertical D).
+    max_context_bytes: int = 24_576
     name: str = "knowledge"
     last_traces: tuple[KnowledgeTrace, ...] = ()
 

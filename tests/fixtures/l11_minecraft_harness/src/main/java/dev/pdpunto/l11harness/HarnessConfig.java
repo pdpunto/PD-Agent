@@ -81,6 +81,7 @@ record HarnessConfig(
     static final String OBSERVATION_RECIPE_LOADED = "RECIPE_LOADED";
     static final String OBSERVATION_LOOT_RESULT = "LOOT_RESULT";
     static final String OBSERVATION_ITEM_EQUIPMENT_SEMANTICS = "ITEM_EQUIPMENT_SEMANTICS";
+    static final String OBSERVATION_ENTITY_SEMANTICS = "ENTITY_SEMANTICS";
 
     private static final Pattern MOD_ID_RE = Pattern.compile("^[a-z][a-z0-9_.-]*$");
     private static final Pattern SHA256_RE = Pattern.compile("^[0-9a-fA-F]{64}$");
@@ -201,7 +202,8 @@ record HarnessConfig(
             && !OBSERVATION_RECIPE_LOADED.equals(normalized)
             && !OBSERVATION_BLOCK_ITEM_ASSOCIATION.equals(normalized)) {
             if (!OBSERVATION_LOOT_RESULT.equals(normalized)
-                && !OBSERVATION_ITEM_EQUIPMENT_SEMANTICS.equals(normalized)) {
+                && !OBSERVATION_ITEM_EQUIPMENT_SEMANTICS.equals(normalized)
+                && !OBSERVATION_ENTITY_SEMANTICS.equals(normalized)) {
                 throw new IllegalArgumentException("unsupported observation type: " + value);
             }
         }

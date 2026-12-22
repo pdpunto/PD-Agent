@@ -103,6 +103,14 @@ class _DeterministicProvider:
                         "content": json.dumps({"parent": "pdagentl11:block/server_core"}),
                     },
                 ),
+                ToolCall(
+                    call_id="create-item-definition",
+                    tool_name="create_file",
+                    arguments={
+                        "path": "src/main/resources/assets/pdagentl11/items/server_core.json",
+                        "content": json.dumps({"model": {"type": "minecraft:model", "model": "pdagentl11:item/server_core"}}),
+                    },
+                ),
             ),
         )
 

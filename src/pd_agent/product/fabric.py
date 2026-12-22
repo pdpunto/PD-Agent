@@ -30,6 +30,8 @@ from pd_agent.fabric.capabilities import (
     DeclarativeCapabilityReference,
     VanillaRecipeIngredient,
 )
+from pd_agent.fabric.creative_tabs import default_creative_tab
+from pd_agent.fabric.entities import entity_api_profile_for_platform
 from pd_agent.fabric.equipment import EQUIPMENT_CAPABILITIES, equipment_api_profile_for_platform
 from pd_agent.fabric.planning import CapabilityPlanner, FabricContractContext, expand_plan_to_contract
 from pd_agent.fabric.registry import foundation_capability_registry
@@ -134,6 +136,7 @@ class ProductFabricTaskContractResolver:
             "blockstate": f"src/main/resources/assets/{target_mod_id}/blockstates/{block_id}.json",
             "block_model": f"src/main/resources/assets/{target_mod_id}/models/block/{block_id}.json",
             "item_model": f"src/main/resources/assets/{target_mod_id}/models/item/{item_id}.json",
+            "item_definition": f"src/main/resources/assets/{target_mod_id}/items/{item_id}.json",
             "lang": f"src/main/resources/assets/{target_mod_id}/lang/en_us.json",
             "recipe": f"src/main/resources/data/{target_mod_id}/recipe/{recipe_id}.json",
         }
@@ -183,7 +186,7 @@ class ProductFabricTaskContractResolver:
                 "texture_strategy": request["texture_strategy"],
                 "texture_reference": "minecraft:block/stone",
                 "resource_paths": resource_paths,
-                "mutation_paths": [resource_paths[key] for key in ("blockstate", "block_model", "item_model", "lang")],
+                "mutation_paths": [resource_paths[key] for key in ("blockstate", "block_model", "item_model", "item_definition", "lang")],
             },
         )
         recipe = CapabilityCandidate(
@@ -239,11 +242,19 @@ class ProductFabricTaskContractResolver:
         """Resolve one bounded declarative item/recipe composition."""
         items = tuple(request["items"])
         recipes = tuple(request.get("recipes", ()))
+        entities = tuple(request.get("entities", ()))
+        if entities and not {"fabric_api", "fabric_api_version"} & set(workspace.detected_versions):
+            raise ProductFabricTaskContractError(
+                "custom entities need the Fabric API dependency in the project build",
+                code="VERTICAL_D_FABRIC_API_MISSING",
+            )
         item_keys: set[str] = set()
         productive_item_ids: set[str] = set()
         recipe_ids: set[str] = set()
         item_ids_by_key: dict[str, str] = {}
         candidates: list[CapabilityCandidate] = []
+        # Creative tabs are filled through a Fabric API event.
+        has_fabric_api = bool({"fabric_api", "fabric_api_version"} & set(workspace.detected_versions))
 
         for raw in items:
             key = raw["declaration_key"]
@@ -259,6 +270,7 @@ class ProductFabricTaskContractResolver:
             item_path = f"src/main/java/{target_mod_id}/{_java_class_name(item_id)}Item.java"
             asset_paths = {
                 "item_model": f"src/main/resources/assets/{target_mod_id}/models/item/{item_id}.json",
+                "item_definition": f"src/main/resources/assets/{target_mod_id}/items/{item_id}.json",
                 "lang": f"src/main/resources/assets/{target_mod_id}/lang/en_us.json",
             }
             item_parameters: dict[str, Any] = {
@@ -268,6 +280,9 @@ class ProductFabricTaskContractResolver:
                 "settings": dict(raw.get("settings", {})),
                 "source_path": item_path,
             }
+            if has_fabric_api:
+                equipment_family = raw["equipment"].get("family") if isinstance(raw.get("equipment"), Mapping) else None
+                item_parameters["creative_tab"] = raw.get("creative_tab", default_creative_tab(equipment_family))
             candidates.append(CapabilityCandidate(
                 definition_id="fabric.item",
                 declaration_key=key,
@@ -276,7 +291,8 @@ class ProductFabricTaskContractResolver:
             equipment = raw.get("equipment")
             if equipment is not None:
                 candidates.append(self._equipment_candidate(
-                    equipment, key, item_keys, profile, target_mod_id, item_id, item_path
+                    equipment, key, item_keys, profile, target_mod_id, item_id, item_path,
+                    raw.get("assets", raw.get("item_assets")),
                 ))
             assets = raw.get("assets", raw.get("item_assets"))
             if assets is not None:
@@ -287,6 +303,7 @@ class ProductFabricTaskContractResolver:
                     raise ProductFabricTaskContractError("duplicate item assets declaration", code="DUPLICATE_DECLARATION_KEY")
                 item_keys.add(asset_key)
                 resource_paths = dict(assets.get("resource_paths", asset_paths))
+                resource_paths.setdefault("item_definition", asset_paths["item_definition"])
                 mutation_paths = list(dict.fromkeys(resource_paths.values()))
                 asset_parameters = {
                     "namespace": target_mod_id,
@@ -297,6 +314,8 @@ class ProductFabricTaskContractResolver:
                     "resource_paths": resource_paths,
                     "mutation_paths": mutation_paths,
                 }
+                if str(asset_parameters["texture_strategy"]).upper() == "DERIVE" and "tint" in assets:
+                    asset_parameters.update(_derived_texture_parameters(assets, target_mod_id, "item", item_id))
                 candidates.append(CapabilityCandidate(
                     definition_id="fabric.item_assets",
                     declaration_key=asset_key,
@@ -305,6 +324,12 @@ class ProductFabricTaskContractResolver:
                         capability_id="fabric.item", declaration_key=key, role="item"
                     ),),
                 ))
+
+        entity_ids: set[str] = set()
+        for raw in entities:
+            candidates.append(self._entity_candidate(
+                raw, item_keys, entity_ids, productive_item_ids, item_ids_by_key, profile, target_mod_id
+            ))
 
         for raw in recipes:
             recipe_key = raw["declaration_key"]
@@ -372,11 +397,14 @@ class ProductFabricTaskContractResolver:
             )
         constraints = fabric_environment_constraints_from_profile(profile)
         constraints = replace(constraints, extra={**constraints.extra, "project_root": str(workspace.project_root)})
+        goal: dict[str, Any] = {
+            "items": sorted(items, key=lambda item: item["declaration_key"]),
+            "recipes": sorted(recipes, key=lambda item: item["declaration_key"]),
+        }
+        if entities:
+            goal["entities"] = sorted(entities, key=lambda item: item["declaration_key"])
         canonical_goal = json.dumps(
-            {
-                "items": sorted(items, key=lambda item: item["declaration_key"]),
-                "recipes": sorted(recipes, key=lambda item: item["declaration_key"]),
-            },
+            goal,
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
@@ -394,6 +422,7 @@ class ProductFabricTaskContractResolver:
                         candidate.definition_id for candidate in candidates
                         if candidate.definition_id in EQUIPMENT_CAPABILITIES.values()
                     }),
+                    *(("fabric.entity",) if entities else ()),
                 ),
                 completion_criteria=("source change", "build", "artifact"),
                 knowledge_signals=(),
@@ -418,6 +447,7 @@ class ProductFabricTaskContractResolver:
         target_mod_id: str,
         item_id: str,
         item_path: str,
+        assets: Any = None,
     ) -> CapabilityCandidate:
         """Compose one Vertical C semantic instance over its fabric.item."""
         if not isinstance(equipment, Mapping):
@@ -437,6 +467,13 @@ class ProductFabricTaskContractResolver:
         except CapabilityModelError as exc:
             raise ProductFabricTaskContractError(str(exc), code="UNSUPPORTED_PLATFORM") from exc
         semantic = {key: value for key, value in equipment.items() if key not in {"family", "declaration_key"}}
+        if (
+            family == "armor"
+            and isinstance(assets, Mapping)
+            and str(assets.get("texture_strategy", "")).upper() == "DERIVE"
+            and "tint" in assets
+        ):
+            semantic.update(_armor_look_parameters(assets, target_mod_id, item_id, str(equipment.get("slot")), str(equipment.get("material"))))
         return CapabilityCandidate(
             definition_id=capability_id,
             declaration_key=equipment_key,
@@ -451,6 +488,90 @@ class ProductFabricTaskContractResolver:
                 capability_id="fabric.item", declaration_key=item_key, role="item"
             ),),
         )
+
+    @staticmethod
+    def _entity_candidate(
+        raw: Mapping[str, Any],
+        declaration_keys: set[str],
+        entity_ids: set[str],
+        item_ids: set[str],
+        item_ids_by_key: Mapping[str, str],
+        profile: Any,
+        target_mod_id: str,
+    ) -> CapabilityCandidate:
+        """Compose one Vertical D basic mob over a vanilla base."""
+        key = raw["declaration_key"]
+        entity_id = raw["entity_id"]
+        if key in declaration_keys or entity_id in entity_ids:
+            raise ProductFabricTaskContractError("duplicate entity declaration or entity ID", code="DUPLICATE_ENTITY_ID")
+        declaration_keys.add(key)
+        entity_ids.add(entity_id)
+        try:
+            api = entity_api_profile_for_platform(profile.platform_id)
+        except CapabilityModelError as exc:
+            raise ProductFabricTaskContractError(str(exc), code="UNSUPPORTED_PLATFORM") from exc
+        base = raw.get("base")
+        if base not in api.bases:
+            raise ProductFabricTaskContractError(
+                f"entity base must be one of: {', '.join(api.bases)}", code="INVALID_ENTITY"
+            )
+        assets = f"src/main/resources/assets/{target_mod_id}"
+        class_name = _java_class_name(entity_id)
+        lang_path = f"{assets}/lang/en_us.json"
+        parameters: dict[str, Any] = {
+            "namespace": target_mod_id,
+            "entity_id": entity_id,
+            "display_name": raw.get("display_name", entity_id.replace("_", " ").title()),
+            "base": base,
+            "attributes": dict(raw.get("attributes") or {}),
+            "api_profile": api.api_profile,
+            "source_path": f"src/main/java/{target_mod_id}/{class_name}Entity.java",
+            "client_source_path": f"src/main/java/{target_mod_id}/{_java_class_name(target_mod_id)}Client.java",
+        }
+        mutation_paths = [lang_path, "src/main/resources/fabric.mod.json"]
+
+        drops = _entity_drops(raw.get("drops", ()), target_mod_id, item_ids_by_key)
+        if drops:
+            parameters["drops"] = drops
+            parameters["loot_table_path"] = f"src/main/resources/data/{target_mod_id}/loot_table/entities/{entity_id}.json"
+            mutation_paths.append(parameters["loot_table_path"])
+
+        spawn = raw.get("natural_spawn")
+        if spawn is not None:
+            if not isinstance(spawn, Mapping):
+                raise ProductFabricTaskContractError("natural_spawn must be an object", code="INVALID_ENTITY")
+            spawn = dict(spawn)
+            if "dimension" not in spawn and "biomes" in spawn:
+                spawn["dimension"] = spawn.pop("biomes")
+            parameters["natural_spawn"] = spawn
+
+        tint = raw.get("tint")
+        if tint is not None:
+            parameters.update(_derived_texture_parameters(
+                {"texture_reference": raw.get("texture_source", api.bases[base].vanilla_texture), "tint": tint},
+                target_mod_id, "entity", entity_id,
+            ))
+
+        egg = raw.get("spawn_egg")
+        if egg:
+            egg_id = egg if isinstance(egg, str) else f"{entity_id}_spawn_egg"
+            if egg_id in item_ids:
+                raise ProductFabricTaskContractError("spawn egg item ID is already declared", code="DUPLICATE_ITEM_ID")
+            item_ids.add(egg_id)
+            parameters["spawn_egg_item_id"] = egg_id
+            egg_source = f"minecraft:item/{base}_spawn_egg"
+            egg_texture: dict[str, Any] = {"texture_strategy": "REUSE", "texture_reference": egg_source}
+            if tint is not None:
+                egg_texture = _derived_texture_parameters(
+                    {"texture_reference": egg_source, "tint": tint}, target_mod_id, "item", egg_id
+                )
+            egg_texture["item_model_path"] = f"{assets}/models/item/{egg_id}.json"
+            egg_texture["item_definition_path"] = f"{assets}/items/{egg_id}.json"
+            parameters["spawn_egg_texture"] = egg_texture
+            mutation_paths.extend((egg_texture["item_model_path"], egg_texture["item_definition_path"]))
+
+        parameters["mutation_paths"] = list(dict.fromkeys(mutation_paths))
+        return CapabilityCandidate(definition_id="fabric.entity", declaration_key=key, parameters=parameters)
 
     @staticmethod
     def _add_vertical_b_runtime_requirement(
@@ -516,6 +637,34 @@ class ProductFabricTaskContractResolver:
                 "parameters": {"family": family, **{key: parameters[key] for key in semantic_keys}},
                 "expected": {"semantics_match": True},
                 "requirement_ids": list(equipment_requirements),
+            })
+        entity_instances = sorted(
+            (item for item in plan.instances if item.definition_id == "fabric.entity"),
+            key=lambda item: (str(item.parameters.get("entity_id", "")), item.identity),
+        )
+        for entity in entity_instances:
+            parameters = entity.parameters
+            entity_id = str(parameters["entity_id"])
+            entity_requirements = tuple(requirement_ids_by_instance.get(entity.identity, ()))
+            requirement_ids.extend(entity_requirements)
+            expected_parameters: dict[str, Any] = {
+                "base": parameters["base"],
+                "spawn_group": "MONSTER" if parameters["base"] in ("zombie", "spider") else "CREATURE",
+                "attributes": dict(parameters.get("attributes") or {}),
+                "drops": bool(parameters.get("drops")),
+            }
+            if parameters.get("spawn_egg_item_id"):
+                expected_parameters["spawn_egg_item_id"] = f"{target_mod_id}:{parameters['spawn_egg_item_id']}"
+            if parameters.get("natural_spawn"):
+                expected_parameters["natural_spawn"] = dict(parameters["natural_spawn"])
+            observations.append({
+                "observation_id": f"vertical-d-entity-semantics-{entity_id}",
+                "observation_type": "ENTITY_SEMANTICS",
+                "profile": "entity_semantics",
+                "selector": {"kind": "entity", "entity_id": f"{target_mod_id}:{entity_id}"},
+                "parameters": expected_parameters,
+                "expected": {"semantics_match": True},
+                "requirement_ids": list(entity_requirements),
             })
         if not observations:
             return contract
@@ -643,15 +792,23 @@ class ProductFabricTaskContractResolver:
             value = json.loads(request)
         except (TypeError, ValueError, json.JSONDecodeError):
             return None
-        if not isinstance(value, Mapping) or "items" not in value:
+        if not isinstance(value, Mapping) or ("items" not in value and "entities" not in value):
             return None
-        items = value.get("items")
+        items = value.get("items", ())
         recipes = value.get("recipes", ())
+        entities = value.get("entities", ())
         if isinstance(items, Mapping):
             items = (items,)
         if isinstance(recipes, Mapping):
             recipes = (recipes,)
-        if not isinstance(items, (list, tuple)) or not items or not isinstance(recipes, (list, tuple)):
+        if isinstance(entities, Mapping):
+            entities = (entities,)
+        if (
+            not isinstance(items, (list, tuple))
+            or not isinstance(recipes, (list, tuple))
+            or not isinstance(entities, (list, tuple))
+            or not (items or entities)
+        ):
             raise ProductFabricTaskContractError("Vertical B items/recipes must be sequences", code="INVALID_VERTICAL_B_REQUEST")
         normalized_items = []
         for item in items:
@@ -663,7 +820,16 @@ class ProductFabricTaskContractResolver:
             if not isinstance(recipe, Mapping) or not isinstance(recipe.get("declaration_key"), str) or not isinstance(recipe.get("recipe_id"), str):
                 raise ProductFabricTaskContractError("Vertical B recipe declaration is invalid", code="INVALID_VERTICAL_B_REQUEST")
             normalized_recipes.append(dict(recipe))
-        return {"items": tuple(normalized_items), "recipes": tuple(normalized_recipes)}
+        normalized_entities = []
+        for entity in entities:
+            if not isinstance(entity, Mapping) or not isinstance(entity.get("declaration_key"), str) or not isinstance(entity.get("entity_id"), str):
+                raise ProductFabricTaskContractError("Vertical D entity declaration is invalid", code="INVALID_VERTICAL_D_REQUEST")
+            normalized_entities.append(dict(entity))
+        return {
+            "items": tuple(normalized_items),
+            "recipes": tuple(normalized_recipes),
+            "entities": tuple(normalized_entities),
+        }
 
 
     @staticmethod
@@ -735,11 +901,83 @@ def _java_class_name(identifier: str) -> str:
     return "".join(part.capitalize() for part in identifier.split("_"))
 
 
+def _entity_drops(raw_drops: Any, namespace: str, item_ids_by_key: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Resolve declared drops to namespaced item ids (own-task keys or vanilla ids)."""
+    if isinstance(raw_drops, Mapping):
+        raw_drops = (raw_drops,)
+    if not isinstance(raw_drops, (list, tuple)):
+        raise ProductFabricTaskContractError("entity drops must be a list", code="INVALID_ENTITY")
+    drops = []
+    for drop in raw_drops:
+        if not isinstance(drop, Mapping):
+            raise ProductFabricTaskContractError("entity drop must be an object", code="INVALID_ENTITY")
+        if drop.get("kind") == "capability":
+            item_id = item_ids_by_key.get(drop.get("declaration_key"))
+            if item_id is None:
+                raise ProductFabricTaskContractError(
+                    f"entity drop references an unknown item declaration: {drop.get('declaration_key')}",
+                    code="MISSING_DROP_REFERENCE",
+                )
+            item_id = f"{namespace}:{item_id}"
+        else:
+            item_id = drop.get("item_id", drop.get("item"))
+        drops.append({"item_id": item_id, "min": drop.get("min", 1), "max": drop.get("max", 1)})
+    return drops
+
+
 class ProductExecutionRunner(Protocol):
     """Product execution port used by a later application composition root."""
 
     def run(self, execution: ExecutionRecord, project: ProjectRecord, task: TaskRecord) -> FabricOrchestrationResult:
         ...
+
+
+def _armor_look_parameters(assets: Mapping[str, Any], namespace: str, item_id: str, slot: str, material: str) -> dict[str, Any]:
+    """A tinted armor piece also looks tinted when worn.
+
+    Worn armor is drawn from the material's equipment asset, not from the item
+    icon, so the piece gets a material copied from the vanilla one with its own
+    asset `<ns>:<material word>` and worn textures tinted from the vanilla ones.
+    """
+    asset = item_id.removesuffix(f"_{slot}") or item_id
+    vanilla = {"chain": "chainmail"}.get(material, material)
+    tint = {"texture_strategy": "DERIVE", "tint": assets["tint"]}
+    textures = {}
+    for key, layer in (("equipment_texture", "humanoid"), ("equipment_leggings_texture", "humanoid_leggings")):
+        textures[key] = {
+            **_derived_texture_parameters(
+                {**tint, "texture_reference": f"minecraft:entity/equipment/{layer}/{vanilla}"},
+                namespace, f"entity/equipment/{layer}", asset,
+            ),
+            "layer": layer,
+        }
+    return {
+        "equipment_asset": {
+            "asset_id": f"{namespace}:{asset}",
+            "asset_path": f"src/main/resources/assets/{namespace}/equipment/{asset}.json",
+        },
+        **textures,
+    }
+
+
+def _derived_texture_parameters(assets: Mapping[str, Any], namespace: str, kind: str, identifier: str) -> dict[str, Any]:
+    """DERIVE + tint: PD Agent writes `<ns>:<kind>/<id>` from a vanilla texture before the agent runs."""
+    from pd_agent.fabric.textures import TextureError, parse_tint, vanilla_texture_entry
+
+    source = assets.get("texture_reference")
+    tint = assets.get("tint")
+    try:
+        vanilla_texture_entry(str(source))
+        parse_tint(tint)
+    except TextureError as exc:
+        raise ProductFabricTaskContractError(f"derived texture is invalid: {exc}", code="INVALID_ITEM_ASSETS") from None
+    return {
+        "texture_strategy": "DERIVE",
+        "texture_source": source,
+        "tint": tint.upper(),
+        "texture_reference": f"{namespace}:{kind}/{identifier}",
+        "texture_path": f"src/main/resources/assets/{namespace}/textures/{kind}/{identifier}.png",
+    }
 
 
 @dataclass(slots=True)
@@ -782,7 +1020,24 @@ class FabricProductExecutionRunner:
             inspector = ProjectInspector()
         snapshot = inspector.inspect(Path(project.workspace_ref))
         contract = contract or self.resolver.resolve(project, task, snapshot)
+        self._prepare_derived_textures(contract, snapshot)
         return self.orchestrator.run(contract, snapshot.project_root, run_id=execution.run_id)
+
+    def _prepare_derived_textures(self, contract: FabricTaskContract, snapshot: Any) -> None:
+        """Write tinted textures the contract asks for; the model cannot produce PNG bytes."""
+        from pd_agent.fabric.textures import derived_texture_specs, materialize_derived_textures
+
+        if not derived_texture_specs(contract):
+            return
+        platform = getattr(contract, "environment_constraints", None)
+        minecraft_version = str(getattr(platform, "minecraft_version", "") or "")
+        roots = [Path(root) for root in (getattr(self.orchestrator, "gradle_user_home", None), Path.home() / ".gradle") if root]
+        materialize_derived_textures(
+            contract,
+            snapshot.project_root,
+            minecraft_version=minecraft_version,
+            search_roots=roots,
+        )
 
 
 __all__ = [

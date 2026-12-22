@@ -38,6 +38,11 @@ final class HarnessResult26_2 {
         return new HarnessResult26_2(config, identity, pass, pass ? "PASS" : "FAIL", reason, null, actual);
     }
 
+    static HarnessResult26_2 entity(HarnessConfig26_2 config, HarnessIdentity26_2 identity, boolean pass,
+            String reason, String actual) {
+        return new HarnessResult26_2(config, identity, pass, pass ? "PASS" : "FAIL", reason, null, actual);
+    }
+
     static HarnessResult26_2 infra(HarnessConfig26_2 config, HarnessIdentity26_2 identity, String reason) {
         return new HarnessResult26_2(config, identity, false, "INFRA_ERROR", reason, null, null);
     }
@@ -61,7 +66,7 @@ final class HarnessResult26_2 {
         field(json, "runtime_target_sha256", identity.runtimeTargetSha256()); field(json, "target_sha_match", Boolean.toString(identity.targetShaMatch()));
         field(json, "server_started", "true"); field(json, "functional_test_result", outcome);
         field(json, "reason", reason); field(json, "shutdown_requested", "true");
-        if (config.observationType().equals("ITEM_EQUIPMENT_SEMANTICS")) {
+        if (config.observationType().equals("ITEM_EQUIPMENT_SEMANTICS") || config.observationType().equals("ENTITY_SEMANTICS")) {
             field(json, "observation_expected", "{\"semantics_match\":true}");
             field(json, "observation_actual", associationActual == null ? "{\"semantics_match\":false}" : associationActual);
         } else if (config.observationType().equals("RECIPE_LOADED")) {
@@ -75,6 +80,7 @@ final class HarnessResult26_2 {
         if (!pass) {
             String errorCode = outcome.equals("INFRA_ERROR") ? "INFRA_ERROR"
                 : config.observationType().equals("ITEM_EQUIPMENT_SEMANTICS") ? "EQUIPMENT_SEMANTICS_MISMATCH"
+                : config.observationType().equals("ENTITY_SEMANTICS") ? "ENTITY_SEMANTICS_MISMATCH"
                 : config.observationType().equals("BLOCK_ITEM_ASSOCIATION")
                     ? "BLOCK_ITEM_ASSOCIATION_MISMATCH" : "OBSERVATION_FAILED";
             field(json, "error_code", errorCode);
