@@ -32,6 +32,7 @@ from pd_agent.fabric.capabilities import (
 )
 from pd_agent.fabric.creative_tabs import default_creative_tab
 from pd_agent.fabric.entities import entity_api_profile_for_platform
+from pd_agent.fabric.material_blocks import material_block_api_profile_for_platform, material_block_role
 from pd_agent.fabric.equipment import EQUIPMENT_CAPABILITIES, equipment_api_profile_for_platform
 from pd_agent.fabric.planning import CapabilityPlanner, FabricContractContext, expand_plan_to_contract
 from pd_agent.fabric.registry import foundation_capability_registry
@@ -243,6 +244,7 @@ class ProductFabricTaskContractResolver:
         items = tuple(request["items"])
         recipes = tuple(request.get("recipes", ()))
         entities = tuple(request.get("entities", ()))
+        blocks = tuple(request.get("blocks", ()))
         if entities and not {"fabric_api", "fabric_api_version"} & set(workspace.detected_versions):
             raise ProductFabricTaskContractError(
                 "custom entities need the Fabric API dependency in the project build",
@@ -325,6 +327,11 @@ class ProductFabricTaskContractResolver:
                     ),),
                 ))
 
+        for raw in blocks:
+            candidates.append(self._material_block_candidate(
+                raw, item_keys, productive_item_ids, profile, target_mod_id, has_fabric_api
+            ))
+
         entity_ids: set[str] = set()
         for raw in entities:
             candidates.append(self._entity_candidate(
@@ -403,6 +410,8 @@ class ProductFabricTaskContractResolver:
         }
         if entities:
             goal["entities"] = sorted(entities, key=lambda item: item["declaration_key"])
+        if blocks:
+            goal["blocks"] = sorted(blocks, key=lambda item: item["declaration_key"])
         canonical_goal = json.dumps(
             goal,
             ensure_ascii=False,
@@ -423,6 +432,7 @@ class ProductFabricTaskContractResolver:
                         if candidate.definition_id in EQUIPMENT_CAPABILITIES.values()
                     }),
                     *(("fabric.entity",) if entities else ()),
+                    *(("fabric.material_block",) if blocks else ()),
                 ),
                 completion_criteria=("source change", "build", "artifact"),
                 knowledge_signals=(),
@@ -488,6 +498,55 @@ class ProductFabricTaskContractResolver:
                 capability_id="fabric.item", declaration_key=item_key, role="item"
             ),),
         )
+
+    @staticmethod
+    def _material_block_candidate(
+        raw: Mapping[str, Any],
+        declaration_keys: set[str],
+        item_ids: set[str],
+        profile: Any,
+        target_mod_id: str,
+        has_fabric_api: bool,
+    ) -> CapabilityCandidate:
+        """Compose one Vertical E ore or storage block copying a vanilla block."""
+        key = raw["declaration_key"]
+        block_id = raw["block_id"]
+        vanilla_block = raw["vanilla_block"]
+        if key in declaration_keys or block_id in item_ids:
+            raise ProductFabricTaskContractError("duplicate block declaration or ID", code="DUPLICATE_BLOCK_ID")
+        declaration_keys.add(key)
+        item_ids.add(block_id)  # its BlockItem shares the id
+        try:
+            api = material_block_api_profile_for_platform(profile.platform_id)
+            role = material_block_role(vanilla_block)
+        except CapabilityModelError as exc:
+            raise ProductFabricTaskContractError(str(exc), code="INVALID_MATERIAL_BLOCK") from exc
+        assets = f"src/main/resources/assets/{target_mod_id}"
+        resource_paths = {
+            "blockstate": f"{assets}/blockstates/{block_id}.json",
+            "block_model": f"{assets}/models/block/{block_id}.json",
+            "item_definition": f"{assets}/items/{block_id}.json",
+            "lang": f"{assets}/lang/en_us.json",
+        }
+        source = f"minecraft:block/{vanilla_block}"
+        texture: dict[str, Any] = {"texture_strategy": "REUSE", "texture_reference": source}
+        if isinstance(raw.get("tint"), str):
+            texture = _derived_texture_parameters({"texture_reference": source, "tint": raw["tint"]}, target_mod_id, "block", block_id)
+        parameters: dict[str, Any] = {
+            "namespace": target_mod_id,
+            "block_id": block_id,
+            "display_name": raw.get("display_name", block_id.replace("_", " ").title()),
+            "role": role,
+            "vanilla_block": vanilla_block,
+            "api_profile": api.api_profile,
+            "source_path": f"src/main/java/{target_mod_id}/{_java_class_name(block_id)}Block.java",
+            **texture,
+            "resource_paths": resource_paths,
+            "mutation_paths": list(resource_paths.values()),
+        }
+        if has_fabric_api:
+            parameters["creative_tab"] = raw.get("creative_tab", "natural_blocks" if role == "ore" else "building_blocks")
+        return CapabilityCandidate(definition_id="fabric.material_block", declaration_key=key, parameters=parameters)
 
     @staticmethod
     def _entity_candidate(
@@ -637,6 +696,32 @@ class ProductFabricTaskContractResolver:
                 "parameters": {"family": family, **{key: parameters[key] for key in semantic_keys}},
                 "expected": {"semantics_match": True},
                 "requirement_ids": list(equipment_requirements),
+            })
+        block_instances = sorted(
+            (item for item in plan.instances if item.definition_id == "fabric.material_block"),
+            key=lambda item: (str(item.parameters.get("block_id", "")), item.identity),
+        )
+        for block in block_instances:
+            block_id = str(block.parameters["block_id"])
+            identifier = f"{target_mod_id}:{block_id}"
+            block_requirements = list(requirement_ids_by_instance.get(block.identity, ()))
+            requirement_ids.extend(block_requirements)
+            for kind in ("block", "item"):
+                observations.append({
+                    "observation_id": f"vertical-e-{kind}-registry-{block_id}",
+                    "observation_type": MinecraftObservationType.REGISTRY_ENTRY_PRESENT.value,
+                    "profile": "registry_entry",
+                    "selector": {"kind": "registry", "registry_kind": kind, "identifier": identifier},
+                    "expected": {"present": True},
+                    "requirement_ids": block_requirements,
+                })
+            observations.append({
+                "observation_id": f"vertical-e-block-item-{block_id}",
+                "observation_type": MinecraftObservationType.BLOCK_ITEM_ASSOCIATION.value,
+                "profile": "block_item_association",
+                "selector": {"kind": "block_item_association", "item_id": identifier, "block_id": identifier},
+                "expected": {"associated": True},
+                "requirement_ids": block_requirements,
             })
         entity_instances = sorted(
             (item for item in plan.instances if item.definition_id == "fabric.entity"),
@@ -792,11 +877,14 @@ class ProductFabricTaskContractResolver:
             value = json.loads(request)
         except (TypeError, ValueError, json.JSONDecodeError):
             return None
-        if not isinstance(value, Mapping) or ("items" not in value and "entities" not in value):
+        if not isinstance(value, Mapping) or not {"items", "entities", "blocks"} & set(value):
             return None
         items = value.get("items", ())
         recipes = value.get("recipes", ())
         entities = value.get("entities", ())
+        blocks = value.get("blocks", ())
+        if isinstance(blocks, Mapping):
+            blocks = (blocks,)
         if isinstance(items, Mapping):
             items = (items,)
         if isinstance(recipes, Mapping):
@@ -807,7 +895,8 @@ class ProductFabricTaskContractResolver:
             not isinstance(items, (list, tuple))
             or not isinstance(recipes, (list, tuple))
             or not isinstance(entities, (list, tuple))
-            or not (items or entities)
+            or not isinstance(blocks, (list, tuple))
+            or not (items or entities or blocks)
         ):
             raise ProductFabricTaskContractError("Vertical B items/recipes must be sequences", code="INVALID_VERTICAL_B_REQUEST")
         normalized_items = []
@@ -825,10 +914,16 @@ class ProductFabricTaskContractResolver:
             if not isinstance(entity, Mapping) or not isinstance(entity.get("declaration_key"), str) or not isinstance(entity.get("entity_id"), str):
                 raise ProductFabricTaskContractError("Vertical D entity declaration is invalid", code="INVALID_VERTICAL_D_REQUEST")
             normalized_entities.append(dict(entity))
+        normalized_blocks = []
+        for block in blocks:
+            if not isinstance(block, Mapping) or not all(isinstance(block.get(key), str) for key in ("declaration_key", "block_id", "vanilla_block")):
+                raise ProductFabricTaskContractError("Vertical E block declaration is invalid", code="INVALID_VERTICAL_E_REQUEST")
+            normalized_blocks.append(dict(block))
         return {
             "items": tuple(normalized_items),
             "recipes": tuple(normalized_recipes),
             "entities": tuple(normalized_entities),
+            "blocks": tuple(normalized_blocks),
         }
 
 

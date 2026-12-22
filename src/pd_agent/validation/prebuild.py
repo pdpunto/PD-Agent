@@ -403,6 +403,70 @@ def _armor_look_violations(
     return violations
 
 
+def _vertical_e_block_violations(root: Path, spec: Mapping[str, Any], resource_roots: tuple[Path, ...] = ()) -> list[ValidationViolation]:
+    """Validate one Vertical E ore or storage block and its resources."""
+    # Imported lazily: pd_agent.fabric imports this validation package.
+    from pd_agent.fabric.material_blocks import MATERIAL_BLOCK_API_PROFILES
+
+    namespace = str(spec.get("namespace") or "")
+    block_id = str(spec.get("block_id") or "")
+    role = spec.get("role")
+    vanilla = str(spec.get("vanilla_block") or "")
+    profile = MATERIAL_BLOCK_API_PROFILES.get(str(spec.get("api_profile")))
+    if not namespace or not block_id or role not in {"ore", "storage"} or not vanilla or profile is None or not spec.get("source_path"):
+        return [_profile_violation("VERTICAL_E_SPEC_INVALID", "vertical_e_block_v1", "Vertical E requires namespace, block_id, role, vanilla_block, api_profile and source_path", observed=dict(spec))]
+    snippet = profile.snippet(str(role), namespace, block_id, vanilla)
+    violations: list[ValidationViolation] = []
+    relative, text = _vertical_d_read(root, spec["source_path"], resource_roots)
+    if text is None:
+        violations.append(_profile_violation("VERTICAL_E_SOURCE_MISSING", relative, f"block source is missing; register the block and its BlockItem there: {snippet}", observed={"path": relative, "present": False}))
+    else:
+        code = _JAVA_COMMENTS.sub("", text)
+        block_class = "ExperienceDroppingBlock" if profile.api_profile.startswith("yarn") else "DropExperienceBlock"
+        shallow, full = ("copyShallow", "Settings.copy(") if profile.api_profile.startswith("yarn") else ("ofLegacyCopy", "ofFullCopy")
+        needed = [f'"{namespace}"', f'"{block_id}"', f"Blocks.{vanilla.upper()}", shallow, "BlockItem"]
+        if role == "ore":
+            needed.append(block_class)
+        missing = [name for name in needed if name not in code]
+        if missing:
+            violations.append(_profile_violation("VERTICAL_E_REGISTRATION_MISSING", relative, f"register the block and its BlockItem as: {snippet}", observed=missing, expected=needed))
+        if full in code:
+            violations.append(_profile_violation("VERTICAL_E_FULL_COPY", relative, f"{full} also copies the vanilla loot table and name; use {shallow}", observed=full, expected=shallow))
+    if spec.get("creative_tab") is not None:
+        violations.extend(_creative_tab_violations(root, spec.get("creative_tab"), block_id, "VERTICAL_E_CREATIVE_TAB_MISSING", relative))
+
+    paths = _resource_paths(spec)
+    block_model = f"{namespace}:block/{block_id}"
+    texture = str(spec.get("texture_reference") or "")
+    expected = {
+        "blockstate": {"variants": {"": {"model": block_model}}},
+        "block_model": {"parent": "minecraft:block/cube_all", "textures": {"all": texture}},
+        "item_definition": {"model": {"type": "minecraft:model", "model": block_model}},
+    }
+    for key, example in expected.items():
+        path_relative, content, error = _vertical_d_json(root, paths.get(key), resource_roots)
+        if key == "blockstate":
+            variants = content.get("variants") if isinstance(content, Mapping) else None
+            valid = isinstance(variants, Mapping) and any(isinstance(value, Mapping) and value.get("model") == block_model for value in variants.values())
+        elif key == "block_model":
+            textures = content.get("textures") if isinstance(content, Mapping) else None
+            valid = isinstance(textures, Mapping) and texture in textures.values()
+        else:
+            model = content.get("model") if isinstance(content, Mapping) else None
+            valid = isinstance(model, Mapping) and model.get("model") == block_model
+        if error or not valid:
+            violations.append(_profile_violation(f"VERTICAL_E_{key.upper()}_INVALID", path_relative, f"{key} must exist as {json.dumps(example)}", observed=content, expected=example))
+    lang_relative, lang, _ = _vertical_d_json(root, paths.get("lang"), resource_roots)
+    lang_key = f"block.{namespace}.{block_id}"
+    if not isinstance(lang, Mapping) or lang_key not in lang:
+        violations.append(_profile_violation("VERTICAL_E_LANG_ENTRY_MISSING", lang_relative, f"language entry {lang_key} is missing", observed=lang if isinstance(lang, Mapping) else None, expected={lang_key: spec.get("display_name")}))
+    texture_path = spec.get("texture_path")
+    if str(spec.get("texture_strategy", "")).upper() == "DERIVE" and isinstance(texture_path, str):
+        if not (root / texture_path).is_file():
+            violations.append(_profile_violation("VERTICAL_E_TEXTURE_MISSING", texture_path, "the derived block texture PD Agent writes is missing"))
+    return violations
+
+
 def _vertical_d_read(root: Path, path: Any, resource_roots: tuple[Path, ...]) -> tuple[str, str | None]:
     """Return (relative path, text or None when missing/unsafe)."""
     try:
@@ -858,6 +922,8 @@ class PreBuildWorkspaceValidator:
                     violations.extend(_vertical_c_violations(root, validation["spec"], self.resource_roots))
                 if profile == "vertical_d_entity_v1":
                     violations.extend(_vertical_d_violations(root, validation["spec"], self.resource_roots))
+                if profile == "vertical_e_block_v1":
+                    violations.extend(_vertical_e_block_violations(root, validation["spec"], self.resource_roots))
 
         # A model or recipe path has one deterministic owner; shared lang files
         # intentionally remain valid for multiple item entries.

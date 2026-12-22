@@ -92,6 +92,18 @@ _VERTICAL_C_DOMAINS: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
 )
 
 
+_VERTICAL_E_DOMAINS: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
+    ("vertical_e_composition", KnowledgeType.CAPABILITY, ("material", "ore", "storage block", "composition")),
+    ("material_block_registration", KnowledgeType.API, ("block", "registry", "register", "experience")),
+    ("material_block_assets", KnowledgeType.PATTERN, ("blockstate", "block model", "item definition", "lang")),
+    ("item_registration", KnowledgeType.API, ("item", "registry", "register", "creative tab")),
+    ("item_assets", KnowledgeType.PATTERN, ("item assets", "item model", "texture", "lang")),
+    ("recipe_ingredients", KnowledgeType.PATTERN, ("ingredient", "vanilla", "cross-item", "reference")),
+    ("item_settings", KnowledgeType.PATTERN, ("settings", "item settings")),
+    ("platform_versioning", KnowledgeType.CONCEPT, ("version", "platform", "fabric")),
+)
+
+
 _VERTICAL_D_DOMAINS: tuple[tuple[str, KnowledgeType, tuple[str, ...]], ...] = (
     ("vertical_d_composition", KnowledgeType.CAPABILITY, ("entity", "mob", "composition", "client entrypoint")),
     ("entity_registration", KnowledgeType.API, ("entity type", "registry", "register", "builder")),
@@ -129,6 +141,17 @@ class PreCodeKnowledgeNeedDeriver:
                          *[str(value) for value in metadata.values() if isinstance(value, str)])).casefold()
         if self._is_vertical_a(text):
             return self._derive_vertical_a(environment)
+        if self._is_vertical_e(text):
+            # Only the vanilla blocks the request copies are served as examples.
+            vanilla = tuple(sorted(set(re.findall(r'"vanilla_block"\s*:\s*"([a-z_]+)"', text))))
+            domains = tuple((domain, kind, (*hints, *(f"vanilla:{block}" for block in vanilla))) for domain, kind, hints in _VERTICAL_E_DOMAINS)
+            if self._is_vertical_c(text):
+                domains = tuple(
+                    ("equipment_platform_api", KnowledgeType.CONCEPT, ("tool", "weapon", "armor", "platform"))
+                    if domain == "item_settings" else (domain, kind, hints)
+                    for domain, kind, hints in domains
+                )
+            return self._derive_domains(environment, "vertical-e", "Vertical E", domains)
         if self._is_vertical_d(text):
             # Only the vanilla bases the request uses, so the served snippets fit the context budget.
             bases = tuple(sorted(set(re.findall(r'"base"\s*:\s*"(zombie|spider|pig|cow)"', text))))
@@ -190,6 +213,10 @@ class PreCodeKnowledgeNeedDeriver:
             and bool(re.search(r"recipe|receta|crafting|craftable", text))
             and bool(re.search(r"asset|assets|resource|recursos|blockstate|model", text))
         )
+
+    @staticmethod
+    def _is_vertical_e(text: str) -> bool:
+        return bool(re.search(r"fabric\.material_block\b|\"blocks\"\s*:", text))
 
     @staticmethod
     def _is_vertical_d(text: str) -> bool:

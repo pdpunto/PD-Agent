@@ -274,6 +274,47 @@ RECIPE_DEFINITION = _definition(
     ),
 )
 
+MATERIAL_BLOCK_DEFINITION = _definition(
+    "fabric.material_block",
+    parameter_schema={
+        "namespace": {"type": "string", "format": "identifier"},
+        "block_id": {"type": "string", "format": "identifier"},
+        "display_name": {"type": "string", "required": False},
+        "role": {"type": "string", "enum": ("ore", "storage")},
+        "vanilla_block": {"type": "string", "format": "identifier"},
+        "api_profile": {"type": "string", "enum": ("yarn_1_21_11", "mojang_26_2")},
+        "source_path": {"type": "string"},
+        "creative_tab": {"type": "string", "enum": CREATIVE_TABS, "required": False},
+        "texture_strategy": {"type": "string", "enum": ("REUSE", "DERIVE")},
+        "texture_reference": {"type": "string"},
+        "texture_source": {"type": "string", "required": False},
+        "texture_path": {"type": "string", "required": False},
+        "tint": {"type": "string", "required": False},
+        "resource_paths": {"type": "object"},
+        "mutation_paths": {"type": "array", "required": False},
+    },
+    requirements=(
+        {"key": "block-source", "description": "the material block and its BlockItem are registered"},
+        {"key": "block-assets", "description": "the blockstate, block model, item definition and language entry are present"},
+    ),
+    validations=({
+        "key": "build", "kind": "build", "requirement_keys": ("block-source", "block-assets"),
+        "spec": {
+            "profile": "vertical_e_block_v1",
+            **{key: {"$parameter": key} for key in (
+                "namespace", "block_id", "display_name", "role", "vanilla_block", "api_profile", "source_path",
+                "creative_tab", "texture_strategy", "texture_reference", "texture_source", "texture_path", "tint",
+                "resource_paths",
+            )},
+        },
+    },),
+    mutation_expectations=(
+        {"key": "source", "role": "source", "path_parameter": "source_path"},
+        {"key": "resource", "role": "resource", "paths_parameter": "mutation_paths"},
+    ),
+)
+
+
 def _equipment_definition(family: str, semantic_parameters: dict[str, Any]) -> CapabilityDefinition:
     """Vertical C semantics composed over one authoritative fabric.item."""
     shared_schema = {
@@ -368,7 +409,7 @@ ENTITY_DEFINITION = _definition(
 FOUNDATION_DEFINITIONS = (
     BLOCK_DEFINITION, BLOCK_ITEM_DEFINITION, BLOCK_ASSETS_DEFINITION, RECIPE_DEFINITION,
     ITEM_DEFINITION, ITEM_ASSETS_DEFINITION, TOOL_DEFINITION, WEAPON_DEFINITION, ARMOR_DEFINITION,
-    ENTITY_DEFINITION,
+    ENTITY_DEFINITION, MATERIAL_BLOCK_DEFINITION,
 )
 
 
@@ -380,6 +421,7 @@ def foundation_capability_registry() -> CapabilityRegistry:
 __all__ = [
     "ARMOR_DEFINITION",
     "ENTITY_DEFINITION",
+    "MATERIAL_BLOCK_DEFINITION",
     "TOOL_DEFINITION",
     "WEAPON_DEFINITION",
     "BLOCK_ASSETS_DEFINITION",

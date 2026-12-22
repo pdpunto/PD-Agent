@@ -9,12 +9,13 @@ from __future__ import annotations
 from typing import Mapping
 
 
-CREATIVE_TABS = ("building_blocks", "functional", "ingredients", "tools", "combat", "spawn_eggs")
+CREATIVE_TABS = ("building_blocks", "natural_blocks", "functional", "ingredients", "tools", "combat", "spawn_eggs")
 
 # Tab constants per mappings family; Fabric API widens their access.
 CREATIVE_TAB_CONSTANTS: Mapping[str, Mapping[str, str]] = {
     "yarn": {
         "building_blocks": "ItemGroups.BUILDING_BLOCKS",
+        "natural_blocks": "ItemGroups.NATURAL",
         "functional": "ItemGroups.FUNCTIONAL",
         "ingredients": "ItemGroups.INGREDIENTS",
         "tools": "ItemGroups.TOOLS",
@@ -23,6 +24,7 @@ CREATIVE_TAB_CONSTANTS: Mapping[str, Mapping[str, str]] = {
     },
     "mojang": {
         "building_blocks": "CreativeModeTabs.BUILDING_BLOCKS",
+        "natural_blocks": "CreativeModeTabs.NATURAL_BLOCKS",
         "functional": "CreativeModeTabs.FUNCTIONAL_BLOCKS",
         "ingredients": "CreativeModeTabs.INGREDIENTS",
         "tools": "CreativeModeTabs.TOOLS_AND_UTILITIES",

@@ -113,7 +113,7 @@ def test_foundation_registry_contains_only_generic_capabilities() -> None:
     registry = foundation_capability_registry()
     assert registry.definition_ids == (
         "fabric.armor", "fabric.block", "fabric.block_assets", "fabric.block_item", "fabric.entity", "fabric.item",
-        "fabric.item_assets", "fabric.recipe", "fabric.tool", "fabric.weapon",
+        "fabric.item_assets", "fabric.material_block", "fabric.recipe", "fabric.tool", "fabric.weapon",
     )
     assert all("server" not in item.definition_id for item in registry.definitions())
     assert all("provider" not in item.to_dict() for item in registry.definitions())
