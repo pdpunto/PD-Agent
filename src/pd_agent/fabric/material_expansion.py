@@ -77,6 +77,28 @@ VANILLA_TOOL_STATS: Mapping[str, Mapping[str, tuple[float, float]]] = {
     )
 }
 INCLUDE_GROUPS = ("tools", "weapons", "armor")
+LANGUAGES = ("en", "es")
+# Vanilla-style names per language; {m} is the material name.
+_NAMES: Mapping[str, Mapping[str, str]] = {
+    "en": {
+        "ingot": "{M} Ingot", "raw": "Raw {M}", "nugget": "{M} Nugget",
+        "ore": "{M} Ore", "deepslate_ore": "Deepslate {M} Ore", "block": "Block of {M}", "raw_block": "Block of Raw {M}",
+        "pickaxe": "{M} Pickaxe", "axe": "{M} Axe", "shovel": "{M} Shovel", "hoe": "{M} Hoe", "sword": "{M} Sword",
+        "helmet": "{M} Helmet", "chestplate": "{M} Chestplate", "leggings": "{M} Leggings", "boots": "{M} Boots",
+    },
+    "es": {
+        "ingot": "Lingote de {m}", "raw": "{M} en bruto", "nugget": "Pepita de {m}",
+        "ore": "Mena de {m}", "deepslate_ore": "Mena de {m} de pizarra profunda", "block": "Bloque de {m}",
+        "raw_block": "Bloque de {m} en bruto",
+        "pickaxe": "Pico de {m}", "axe": "Hacha de {m}", "shovel": "Pala de {m}", "hoe": "Azada de {m}", "sword": "Espada de {m}",
+        "helmet": "Casco de {m}", "chestplate": "Peto de {m}", "leggings": "Grebas de {m}", "boots": "Botas de {m}",
+    },
+}
+
+
+def localized_name(language: str, key: str, display: str) -> str:
+    """A derived item or block name in the request language (vanilla style)."""
+    return _NAMES[language][key].format(M=display, m=display.lower() if language == "es" else display)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,12 +112,15 @@ class MaterialDecision:
     tint: str
     include: tuple[str, ...]
     reason: str
+    language: str = "en"
+    display_name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "material_id": self.material_id, "model": self.model, "kind": self.kind,
             "equipment_base": self.equipment_base, "tint": self.tint,
-            "include": list(self.include), "reason": self.reason,
+            "include": list(self.include), "reason": self.reason, "language": self.language,
+            "display_name": self.display_name,
         }
 
 
@@ -157,16 +182,19 @@ def expand_material(request: Mapping[str, Any]) -> MaterialExpansion:
     if not isinstance(requested, (list, tuple)) or set(requested) - set(INCLUDE_GROUPS):
         raise MaterialExpansionError(f"material include must be among: {', '.join(INCLUDE_GROUPS)}")
     include = tuple(group for group in INCLUDE_GROUPS if group in requested)
+    language = request.get("language", "en")
+    if language not in LANGUAGES:
+        raise MaterialExpansionError(f"material language must be one of: {', '.join(LANGUAGES)}")
     display = request.get("display_name") or material_id.replace("_", " ").title()
     base = equipment_base(model)
-    decision = MaterialDecision(material_id, model.name, model.kind, base, tint, include, reason)
+    decision = MaterialDecision(material_id, model.name, model.kind, base, tint, include, reason, language, display)
 
     names = material_names(model, material_id)
     items: list[dict[str, Any]] = []
     item_displays = {
-        "material": display if model.kind == "gem" else f"{display} Ingot",
-        "raw": f"Raw {display}",
-        "nugget": f"{display} Nugget",
+        "material": display if model.kind == "gem" else localized_name(language, "ingot", display),
+        "raw": localized_name(language, "raw", display),
+        "nugget": localized_name(language, "nugget", display),
     }
     for role in ("material", "raw", "nugget"):
         if role in names:
@@ -181,18 +209,13 @@ def expand_material(request: Mapping[str, Any]) -> MaterialExpansion:
         pieces.extend(ARMOR_PIECES)
     for piece in pieces:
         item = _item(
-            f"{material_id}_{piece}", f"{display} {piece.title()}",
+            f"{material_id}_{piece}", localized_name(language, piece, display),
             f"minecraft:item/{vanilla_equipment_piece(base, piece)}", tint,
         )
         item["equipment"] = _equipment(base, piece)
         items.append(item)
 
-    block_displays = {
-        "ore": f"{display} Ore",
-        "deepslate_ore": f"Deepslate {display} Ore",
-        "block": f"Block of {display}",
-        "raw_block": f"Block of Raw {display}",
-    }
+    block_displays = {role: localized_name(language, role, display) for role in ("ore", "deepslate_ore", "block", "raw_block")}
     blocks = tuple(
         {
             "declaration_key": names[role], "block_id": names[role], "vanilla_block": model.roles[role],
@@ -225,6 +248,7 @@ def _equipment(base: str, piece: str) -> dict[str, Any]:
 __all__ = [
     "INCLUDE_GROUPS",
     "KNOWN_MATERIALS",
+    "LANGUAGES",
     "MaterialDecision",
     "MaterialExpansion",
     "MaterialExpansionError",
@@ -232,4 +256,5 @@ __all__ = [
     "choose_model",
     "default_tint",
     "expand_material",
+    "localized_name",
 ]

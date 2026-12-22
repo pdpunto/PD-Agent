@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import json
 from pathlib import Path, PurePosixPath
 import os
 import subprocess
@@ -16,6 +17,7 @@ from pd_agent.validation import CompletionGate
 
 from .catalog import CatalogError, ProductCatalog
 from .models import DeliveryRecord, ExecutionRecord
+from .player_guide import delivered_guide, write_player_guide
 
 
 class DeliveryError(ValueError):
@@ -35,6 +37,7 @@ class DeliveryArtifact:
     path: Path
     sha256: str
     size: int
+    guide_path: Path | None = None  # player guide written next to the jar, if any
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,9 +64,11 @@ class DeliveryService:
             None,
         )
         if existing is not None:
-            self._validated_artifact_for_delivery(existing)
+            artifact = self._validated_artifact_for_delivery(existing)
+            self._write_guide(execution, artifact.path)
             return existing
         artifact = self._validated_artifact(execution, project_id, task_id)
+        self._write_guide(execution, artifact.path)
         reference = self._reference(artifact.path, self.catalog.get_project(project_id).workspace_ref)
         delivery = DeliveryRecord(
             project_id=project_id,
@@ -93,7 +98,9 @@ class DeliveryService:
         delivery = self.get(delivery_id)
         artifact = self._validated_artifact_for_delivery(delivery)
         path = artifact.path.resolve(strict=True)
-        return DeliveryArtifact(delivery.delivery_id, path.name, path, delivery.artifact_sha256, path.stat().st_size)
+        return DeliveryArtifact(
+            delivery.delivery_id, path.name, path, delivery.artifact_sha256, path.stat().st_size, delivered_guide(path),
+        )
 
     download = resolve
 
@@ -114,6 +121,19 @@ class DeliveryService:
         except OSError as exc:
             raise DeliveryError("REVEAL_FAILED", "artifact reveal could not be started") from exc
         return action
+
+    def _write_guide(self, execution: ExecutionRecord, artifact_path: Path) -> None:
+        """Player guide next to the jar, from the contract; a guide failure never blocks the jar."""
+        try:
+            state = self.storage.read_run_state(execution.run_id)
+            contract = state.task_contract
+            if contract is None or state.project_root is None:
+                return
+            goal = json.loads(contract.goal)
+            if isinstance(goal, dict):
+                write_player_guide(goal, Path(state.project_root), artifact_path)
+        except (OSError, ValueError, KeyError, TypeError):
+            return
 
     def _ownership(self, execution_id: str) -> tuple[ExecutionRecord, str, str]:
         try:
