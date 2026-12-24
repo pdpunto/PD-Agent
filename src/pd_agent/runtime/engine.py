@@ -324,6 +324,8 @@ class AgentRuntime:
                             "Do not stop and do not explain: call the file tools now and fix several diagnostics "
                             "in this answer, starting with the missing Java sources, then the missing resources."
                         )))
+                        # In EDITING the loop only calls the provider again with an open continuation.
+                        editing_continuation_available = run_state.state == RunStatus.EDITING
                         self._persist_state(run_state)
                         continue
 

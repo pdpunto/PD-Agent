@@ -486,7 +486,7 @@ def test_noop_repair_does_not_trigger_stale_build(tmp_path: Path) -> None:
     assert state.build_attempt_count == 2
 
 
-def test_text_only_semantic_repair_response_does_not_start_another_provider_turn(tmp_path: Path) -> None:
+def test_text_only_semantic_repair_response_gets_one_nudge_then_stops(tmp_path: Path) -> None:
     root = _runtime_project(tmp_path / "text-only-repair", build_state="pass")
     provider = ScriptedProvider([
         AgentResponse(
@@ -506,6 +506,7 @@ def test_text_only_semantic_repair_response_does_not_start_another_provider_turn
             ),),
         ),
         AgentResponse(assistant_message="I could not make the requested mutation."),
+        AgentResponse(assistant_message="Still no change."),
     ])
     controller, _storage = _controller(root, provider)
     controller.pre_build_validator = PreBuildWorkspaceValidator()
@@ -522,7 +523,9 @@ def test_text_only_semantic_repair_response_does_not_start_another_provider_turn
 
     assert state.state.value == "FAILED"
     assert state.termination_reason == "semantic repair produced no mutation"
-    assert len(provider.requests) == 3
+    # The idle answer in EDITING gets one concrete nudge; only a second idle answer ends the run.
+    assert len(provider.requests) == 4
+    assert "without any tool call" in str(provider.requests[3])
 
 
 def test_multiple_mutations_pair_latest_artifact_with_latest_build(tmp_path: Path) -> None:

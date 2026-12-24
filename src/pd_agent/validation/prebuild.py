@@ -173,6 +173,9 @@ def _initialization_violations(root: Path, validations: Any) -> list[ValidationV
     pending = list(entry_files)
     while pending:
         code = _java_code(pending.pop().read_text(encoding="utf-8", errors="replace"))
+        # Imports and `X.class` literals do not load a class, so its static registrations never run.
+        code = re.sub(r"^\s*import\s+[\w.*\s]+;", "", code, flags=re.M)
+        code = re.sub(r"\b\w+\s*\.\s*class\b", "", code)
         for name, path in classes.items():
             if name not in reached and re.search(rf"\b{re.escape(name)}\b", code):
                 reached.add(name)

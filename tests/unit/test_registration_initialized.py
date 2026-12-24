@@ -85,3 +85,14 @@ def test_without_a_readable_entrypoint_nothing_is_guessed(tmp_path: Path) -> Non
     root, validations = _project(tmp_path, "")
     (root / "src/main/resources/fabric.mod.json").write_text("{}", encoding="utf-8")
     assert _initialization_violations(root, validations) == []
+
+
+def test_a_class_literal_does_not_load_a_class(tmp_path: Path) -> None:
+    # Seen in a 26.2 Codex run: `X.class.getName()` compiles but never runs X's static registrations.
+    root, validations = _project(
+        tmp_path, "SapphireOreBlock.class.getName(); SapphireWorldGen.register();", imports="import gemmod.*;",
+    )
+
+    violations = _initialization_violations(root, validations)
+
+    assert [item.observed for item in violations] == [["src/main/java/gemmod/SapphireOreBlock.java"]]
