@@ -324,6 +324,7 @@ class ProductFabricTaskContractResolver:
                     raw.get("assets", raw.get("item_assets")),
                 ))
             api_profile = _behavior_api_profile(profile)
+            food = None
             if wants_food:
                 food, decisions = plan_food(raw.get("food"), item_id, str(item_parameters["display_name"]))
                 candidates.append(_owned_candidate(
@@ -338,6 +339,9 @@ class ProductFabricTaskContractResolver:
                     behavior_plan, "item", key, item_id, item_keys, "fabric.item", target_mod_id, api_profile, item_path,
                 ))
             assets = raw.get("assets", raw.get("item_assets"))
+            if assets is None:
+                # PD Agent decides the look itself: a vanilla texture that fits the item.
+                assets = {"texture_strategy": "REUSE", "texture_reference": _default_item_texture(raw, food)}
             if assets is not None:
                 if not isinstance(assets, Mapping):
                     raise ProductFabricTaskContractError("item assets must be an object", code="INVALID_ITEM_ASSETS")
@@ -1298,6 +1302,39 @@ def _behavior_api_profile(profile: Any) -> str:
         return equipment_api_profile_for_platform(profile.platform_id).api_profile
     except CapabilityModelError as exc:
         raise ProductFabricTaskContractError(str(exc), code="UNSUPPORTED_PLATFORM") from exc
+
+
+_TOOL_TEXTURE_PREFIX = {
+    "wood": "wooden", "wooden": "wooden", "stone": "stone", "iron": "iron", "gold": "golden", "golden": "golden",
+    "diamond": "diamond", "netherite": "netherite", "copper": "copper",
+}
+_ARMOR_TEXTURE_PREFIX = {**_TOOL_TEXTURE_PREFIX, "chain": "chainmail", "leather": "leather"}
+_NAME_TEXTURES = (
+    (("staff", "wand", "rod", "scepter"), "minecraft:item/blaze_rod"),
+    (("orb", "pearl", "eye"), "minecraft:item/ender_pearl"),
+    (("gem", "crystal", "shard"), "minecraft:item/amethyst_shard"),
+    (("coin", "token"), "minecraft:item/gold_nugget"),
+)
+
+
+def _default_item_texture(raw: Mapping[str, Any], food: Mapping[str, Any] | None) -> str:
+    """Vanilla texture for an item the request gave no look: its food, its equipment, or its name."""
+    if food is not None:
+        return f"minecraft:item/{str(food['model']).split(':', 1)[1]}"
+    equipment = raw.get("equipment")
+    if isinstance(equipment, Mapping):
+        material = str(equipment.get("material", "iron"))
+        if equipment.get("family") == "armor":
+            slot = str(equipment.get("slot", "chestplate"))
+            return f"minecraft:item/{_ARMOR_TEXTURE_PREFIX.get(material, 'iron')}_{slot}"
+        subtype = str(equipment.get("subtype", "sword"))
+        if subtype in {"sword", "pickaxe", "axe", "shovel", "hoe"}:
+            return f"minecraft:item/{_TOOL_TEXTURE_PREFIX.get(material, 'iron')}_{subtype}"
+    name = f"{raw.get('item_id', '')} {raw.get('display_name', '')}".lower()
+    for words, texture in _NAME_TEXTURES:
+        if any(word in name for word in words):
+            return texture
+    return "minecraft:item/iron_ingot"
 
 
 def _without_on_eat(plan: Any) -> Any:

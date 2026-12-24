@@ -228,3 +228,19 @@ def test_preparation_writes_plain_block_data_and_keeps_other_tag_values(tmp_path
     loot = json.loads((root / "src/main/resources/data/examplemod/loot_table/blocks/healing_pad.json").read_text(encoding="utf-8"))
     assert loot["pools"][0]["entries"][0]["name"] == "examplemod:healing_pad"
     assert json.loads(tag.read_text(encoding="utf-8"))["values"] == ["examplemod:sapphire_ore", "examplemod:healing_pad"]
+
+
+@pytest.mark.parametrize(("item", "texture"), [
+    ({"item_id": "glow_pie", "food": {"model": "minecraft:golden_apple"}}, "minecraft:item/golden_apple"),
+    ({"item_id": "frost_berry", "behaviors": [{"trigger": "on_eat", "action": "heal"}]}, "minecraft:item/apple"),
+    ({"item_id": "thunder_sword", "equipment": {"family": "weapon", "subtype": "sword", "material": "diamond",
+                                                "attack_damage": 3.0, "attack_speed": -2.4}}, "minecraft:item/diamond_sword"),
+    ({"item_id": "blink_staff", "behaviors": [{"trigger": "on_use", "action": "teleport_forward"}]}, "minecraft:item/blaze_rod"),
+    ({"item_id": "mystery_thing"}, "minecraft:item/iron_ingot"),
+])
+def test_items_without_a_look_get_a_vanilla_texture(tmp_path: Path, item: dict, texture: str) -> None:
+    contract = resolve_contract(tmp_path, {"items": [{"declaration_key": "one", **item}]})
+
+    spec = next(spec for spec in _specs(contract, "vertical_b_resources_v1") if "texture_strategy" in spec)
+    assert spec["texture_strategy"] == "REUSE"
+    assert spec["texture_reference"] == texture

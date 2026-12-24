@@ -32,7 +32,6 @@ from tests.unit.test_product_fabric_execution import _records, _vertical_b_task
 PAYLOAD = {
     "items": [{
         "declaration_key": "glow-pie", "item_id": "glow_pie", "display_name": "Glow Pie",
-        "assets": {"texture_strategy": "REUSE", "texture_reference": "minecraft:item/pumpkin_pie"},
         "food": {"model": "minecraft:golden_apple"},
         "behaviors": [{"trigger": "on_eat", "action": "apply_effect", "effect": "night_vision", "seconds": 120}],
     }],
